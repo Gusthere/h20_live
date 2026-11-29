@@ -1,0 +1,363 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Gráfico interactivo de tanque cilíndrico vertical (tipo torre).
+///
+/// En modo interactivo permite arrastrar verticalmente el nivel del líquido
+/// en incrementos de 5% (0% a 100%) y muestra alerta visual cuando <= 20%.
+class CylindricalTankWidget extends StatelessWidget {
+  const CylindricalTankWidget({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.percent,
+    required this.baseWaterColor,
+    this.onChanged,
+    this.height = 190,
+    this.width = 110,
+    this.compact = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final int percent;
+  final Color baseWaterColor;
+  final ValueChanged<int>? onChanged;
+  final double height;
+  final double width;
+  final bool compact;
+
+  bool get _isLow => percent <= 20;
+
+  void _handleLocalY(double localY, double tankHeight) {
+    if (onChanged == null) return;
+    // Margen vertical para las elipses superior e inferior del cilindro.
+    const capMargin = 16.0;
+    final usableHeight = (tankHeight - capMargin * 2).clamp(1.0, tankHeight);
+    final normalized = 1.0 - ((localY - capMargin) / usableHeight);
+    final rawPercent = (normalized.clamp(0.0, 1.0) * 100).round();
+    final snapped = ((rawPercent / 5).round() * 5).clamp(0, 100);
+    if (snapped != percent) {
+      onChanged!(snapped);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeColor = _isLow ? const Color(0xFFD9534F) : baseWaterColor;
+    final interactive = onChanged != null;
+
+    Widget tankDrawing = SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: Size(width, height),
+            painter: _CylinderTankPainter(
+              fillRatio: percent.clamp(0, 100) / 100.0,
+              waterColor: activeColor,
+              isLow: _isLow,
+            ),
+          ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 6 : 10,
+                  vertical: compact ? 2 : 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _isLow
+                        ? const Color(0xFFD9534F)
+                        : activeColor.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Text(
+                  '$percent%',
+                  style: TextStyle(
+                    fontSize: compact ? 13 : 18,
+                    fontWeight: FontWeight.w800,
+                    color: _isLow
+                        ? const Color(0xFFB71C1C)
+                        : const Color(0xFF0B3C5D),
+                  ),
+                ),
+              ),
+              if (_isLow && !compact) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD9534F),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'NIVEL BAJO',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (interactive) {
+      tankDrawing = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (details) => _handleLocalY(details.localPosition.dy, height),
+        onVerticalDragStart: (details) =>
+            _handleLocalY(details.localPosition.dy, height),
+        onVerticalDragUpdate: (details) =>
+            _handleLocalY(details.localPosition.dy, height),
+        child: tankDrawing,
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            fontSize: compact ? 12 : 14,
+          ),
+        ),
+        if (!compact)
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 11,
+            ),
+          ),
+        SizedBox(height: compact ? 4 : 8),
+        tankDrawing,
+        if (interactive && !compact) ...[
+          const SizedBox(height: 6),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _StepChip(
+                icon: Icons.remove,
+                onTap: () => onChanged!((percent - 5).clamp(0, 100)),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Arrastra',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 6),
+              _StepChip(
+                icon: Icons.add,
+                onTap: () => onChanged!((percent + 5).clamp(0, 100)),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _StepChip extends StatelessWidget {
+  const _StepChip({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, size: 16),
+      ),
+    );
+  }
+}
+
+class _CylinderTankPainter extends CustomPainter {
+  const _CylinderTankPainter({
+    required this.fillRatio,
+    required this.waterColor,
+    required this.isLow,
+  });
+
+  final double fillRatio;
+  final Color waterColor;
+  final bool isLow;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final capHeight = (h * 0.11).clamp(10.0, 20.0);
+    final bodyTop = capHeight / 2 + 4;
+    final bodyBottom = h - capHeight / 2 - 4;
+    final bodyHeight = (bodyBottom - bodyTop).clamp(10.0, h);
+    final left = 6.0;
+    final right = w - 6.0;
+    final cylWidth = right - left;
+
+    // Fondo del cilindro vacío.
+    final bgBodyRect = Rect.fromLTRB(left, bodyTop, right, bodyBottom);
+    final shellBgPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          const Color(0xFFE3EEF5),
+          const Color(0xFFF6FAFC),
+          const Color(0xFFD6E4EE),
+        ],
+      ).createShader(bgBodyRect);
+
+    final shellPath = Path()
+      ..moveTo(left, bodyTop)
+      ..lineTo(left, bodyBottom)
+      ..arcTo(
+        Rect.fromCenter(
+          center: Offset(w / 2, bodyBottom),
+          width: cylWidth,
+          height: capHeight,
+        ),
+        3.14159,
+        -3.14159,
+        false,
+      )
+      ..lineTo(right, bodyTop)
+      ..close();
+    canvas.drawPath(shellPath, shellBgPaint);
+
+    // Agua interior según el nivel.
+    if (fillRatio > 0) {
+      final waterTop = bodyBottom - (bodyHeight * fillRatio);
+      final waterRect = Rect.fromLTRB(left, waterTop, right, bodyBottom);
+      final waterPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            waterColor.withValues(alpha: 0.92),
+            Color.lerp(waterColor, Colors.white, 0.28)!,
+            waterColor.withValues(alpha: 0.85),
+          ],
+        ).createShader(waterRect);
+
+      final waterPath = Path()
+        ..moveTo(left, waterTop)
+        ..lineTo(left, bodyBottom)
+        ..arcTo(
+          Rect.fromCenter(
+            center: Offset(w / 2, bodyBottom),
+            width: cylWidth,
+            height: capHeight,
+          ),
+          3.14159,
+          -3.14159,
+          false,
+        )
+        ..lineTo(right, waterTop)
+        ..close();
+
+      canvas.drawPath(waterPath, waterPaint);
+
+      // Superficie superior del líquido (menisco elíptico).
+      final meniscusRect = Rect.fromCenter(
+        center: Offset(w / 2, waterTop),
+        width: cylWidth,
+        height: capHeight * 0.85,
+      );
+      canvas.drawOval(
+        meniscusRect,
+        Paint()..color = Color.lerp(waterColor, Colors.white, 0.35)!,
+      );
+      canvas.drawOval(
+        meniscusRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = waterColor.withValues(alpha: 0.7),
+      );
+    }
+
+    // Líneas guía de 25%, 50%, 75%.
+    final tickPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.16)
+      ..strokeWidth = 1;
+    for (final mark in [0.25, 0.5, 0.75]) {
+      final y = bodyBottom - bodyHeight * mark;
+      canvas.drawLine(Offset(left + 4, y), Offset(left + 12, y), tickPaint);
+      canvas.drawLine(Offset(right - 12, y), Offset(right - 4, y), tickPaint);
+    }
+
+    // Borde del cilindro y tapa superior.
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = isLow ? 2.2 : 1.8
+      ..color = isLow ? const Color(0xFFD9534F) : const Color(0xFF4F7590);
+
+    canvas.drawLine(Offset(left, bodyTop), Offset(left, bodyBottom), borderPaint);
+    canvas.drawLine(
+      Offset(right, bodyTop),
+      Offset(right, bodyBottom),
+      borderPaint,
+    );
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(w / 2, bodyBottom),
+        width: cylWidth,
+        height: capHeight,
+      ),
+      0,
+      3.14159,
+      false,
+      borderPaint,
+    );
+
+    final topCapRect = Rect.fromCenter(
+      center: Offset(w / 2, bodyTop),
+      width: cylWidth,
+      height: capHeight,
+    );
+    canvas.drawOval(
+      topCapRect,
+      Paint()..color = const Color(0xFFEDF4F8).withValues(alpha: 0.85),
+    );
+    canvas.drawOval(topCapRect, borderPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CylinderTankPainter oldDelegate) {
+    return oldDelegate.fillRatio != fillRatio ||
+        oldDelegate.waterColor != waterColor ||
+        oldDelegate.isLow != isLow;
+  }
+}

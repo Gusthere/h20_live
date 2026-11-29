@@ -1,0 +1,54 @@
+import '../models/app_settings.dart';
+import '../models/customer.dart';
+import '../models/order.dart';
+import '../models/tank_levels.dart';
+
+/// Contrato de persistencia local-first.
+///
+/// En Fase 1 se respalda en SQLite local (UUIDs + created_at/updated_at).
+/// En Fase 2 permitirá acoplar sincronización con Supabase sin tocar la UI.
+abstract class AppRepository {
+  Future<void> init();
+
+  // Configuración y Tanques
+  Future<AppSettings> getSettings();
+  Future<void> saveSettings(AppSettings settings);
+
+  Future<TankLevels> getTankLevels();
+  Future<void> saveTankLevels(TankLevels levels);
+
+  // Clientes
+  Future<List<Customer>> getCustomers();
+  Future<void> upsertCustomer(Customer customer);
+
+  /// Fusiona [sourceCustomerId] dentro de [targetCustomerId],
+  /// transfiriendo todas sus órdenes e ítems y eliminando el perfil duplicado.
+  Future<void> mergeCustomers({
+    required String sourceCustomerId,
+    required String targetCustomerId,
+  });
+
+  // Órdenes, Ítems y Pagos
+  Future<List<SaleOrder>> getOrders();
+  Future<List<OrderItem>> getOrderItems();
+  Future<List<OrderPayment>> getOrderPayments();
+
+  /// Registra una nueva orden junto con sus ítems, pagos y (opcionalmente)
+  /// liquida ítems de deuda previa anexados en un checkout unificado.
+  Future<void> saveSaleTransaction({
+    required SaleOrder order,
+    required List<OrderItem> items,
+    required List<OrderPayment> payments,
+    List<String> settledDebtItemIds = const [],
+    DateTime? settledAt,
+  });
+
+  Future<void> updateOrderItem(OrderItem item);
+
+  /// Registra un pago independiente al liquidar un fiado desde Pendientes/Dashboard.
+  Future<void> settleDebtItem({
+    required OrderItem updatedItem,
+    required SaleOrder settlementOrder,
+    required OrderPayment payment,
+  });
+}

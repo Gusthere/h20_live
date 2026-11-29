@@ -1,0 +1,337 @@
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import '../models/app_settings.dart';
+import '../models/customer.dart';
+import '../models/order.dart';
+import '../models/tank_levels.dart';
+import 'app_repository.dart';
+
+/// Implementación local-first en SQLite preparada para sincronización futura
+/// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
+class SqliteAppRepository implements AppRepository {
+  static const _dbName = 'h2o_live.db';
+  static const _dbVersion = 1;
+
+  Database? _db;
+
+  Database get _database {
+    final db = _db;
+    if (db == null) {
+      throw StateError('SqliteAppRepository.init() debe llamarse antes de usarlo.');
+    }
+    return db;
+  }
+
+  @override
+  Future<void> init() async {
+    if (_db != null) return;
+    final dbDir = await getDatabasesPath();
+    final dbPath = p.join(dbDir, _dbName);
+    _db = await openDatabase(
+      dbPath,
+      version: _dbVersion,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE settings (
+            id TEXT PRIMARY KEY,
+            base_refill_20l_usd REAL NOT NULL,
+            bottle_1l_bs REAL NOT NULL,
+            jug_with_refill_20l_bs REAL NOT NULL,
+            jug_only_20l_bs REAL NOT NULL,
+            exchange_rate_bs REAL NOT NULL,
+            is_manual_rate_override INTEGER NOT NULL,
+            rate_updated_at TEXT,
+            rounding_enabled INTEGER NOT NULL,
+            rounding_multiple INTEGER NOT NULL,
+            debt_rate_policy TEXT NOT NULL,
+            cash_tolerance_bs REAL NOT NULL,
+            pago_movil_bank TEXT NOT NULL,
+            pago_movil_phone TEXT NOT NULL,
+            pago_movil_id TEXT NOT NULL,
+            pago_movil_qr_path TEXT,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE tank_levels (
+            id TEXT PRIMARY KEY,
+            raw_water_percent INTEGER NOT NULL,
+            filtered_water_percent INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE customers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            notes TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE orders (
+            id TEXT PRIMARY KEY,
+            customer_id TEXT,
+            exchange_rate_used REAL NOT NULL,
+            total_charged_bs REAL NOT NULL,
+            settled_debt_amount_bs REAL NOT NULL,
+            notes TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE order_items (
+            id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            customer_id TEXT,
+            product_code TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            unit_price_bs REAL NOT NULL,
+            unit_price_usd REAL,
+            exchange_rate_at_sale REAL NOT NULL,
+            is_paid INTEGER NOT NULL,
+            is_delivered INTEGER NOT NULL,
+            jug_is_filled INTEGER,
+            photo_path TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            paid_at TEXT,
+            delivered_at TEXT
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE order_payments (
+            id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            method TEXT NOT NULL,
+            expected_bs REAL NOT NULL,
+            received_bs REAL NOT NULL,
+            received_usd REAL,
+            exchange_rate_used REAL NOT NULL,
+            created_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute(
+          'CREATE INDEX idx_order_items_customer ON order_items(customer_id)',
+        );
+        await db.execute(
+          'CREATE INDEX idx_order_items_pending ON order_items(is_paid, is_delivered)',
+        );
+        await db.execute(
+          'CREATE INDEX idx_orders_created ON orders(created_at)',
+        );
+      },
+    );
+  }
+
+  @override
+  Future<AppSettings> getSettings() async {
+    final rows = await _database.query(
+      'settings',
+      where: 'id = ?',
+      whereArgs: ['default'],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      final defaults = AppSettings(updatedAt: DateTime.now());
+      await saveSettings(defaults);
+      return defaults;
+    }
+    return AppSettings.fromMap(rows.first);
+  }
+
+  @override
+  Future<void> saveSettings(AppSettings settings) async {
+    await _database.insert(
+      'settings',
+      settings.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<TankLevels> getTankLevels() async {
+    final rows = await _database.query(
+      'tank_levels',
+      where: 'id = ?',
+      whereArgs: ['default'],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      final defaults = TankLevels(updatedAt: DateTime.now());
+      await saveTankLevels(defaults);
+      return defaults;
+    }
+    return TankLevels.fromMap(rows.first);
+  }
+
+  @override
+  Future<void> saveTankLevels(TankLevels levels) async {
+    await _database.insert(
+      'tank_levels',
+      levels.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<List<Customer>> getCustomers() async {
+    final rows = await _database.query(
+      'customers',
+      orderBy: 'LOWER(name) ASC',
+    );
+    return rows.map(Customer.fromMap).toList();
+  }
+
+  @override
+  Future<void> upsertCustomer(Customer customer) async {
+    await _database.insert(
+      'customers',
+      customer.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> mergeCustomers({
+    required String sourceCustomerId,
+    required String targetCustomerId,
+  }) async {
+    if (sourceCustomerId == targetCustomerId) return;
+    final nowIso = DateTime.now().toIso8601String();
+    await _database.transaction((txn) async {
+      await txn.update(
+        'orders',
+        {'customer_id': targetCustomerId, 'updated_at': nowIso},
+        where: 'customer_id = ?',
+        whereArgs: [sourceCustomerId],
+      );
+      await txn.update(
+        'order_items',
+        {'customer_id': targetCustomerId, 'updated_at': nowIso},
+        where: 'customer_id = ?',
+        whereArgs: [sourceCustomerId],
+      );
+      await txn.delete(
+        'customers',
+        where: 'id = ?',
+        whereArgs: [sourceCustomerId],
+      );
+    });
+  }
+
+  @override
+  Future<List<SaleOrder>> getOrders() async {
+    final rows = await _database.query('orders', orderBy: 'created_at DESC');
+    return rows.map(SaleOrder.fromMap).toList();
+  }
+
+  @override
+  Future<List<OrderItem>> getOrderItems() async {
+    final rows = await _database.query(
+      'order_items',
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(OrderItem.fromMap).toList();
+  }
+
+  @override
+  Future<List<OrderPayment>> getOrderPayments() async {
+    final rows = await _database.query(
+      'order_payments',
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(OrderPayment.fromMap).toList();
+  }
+
+  @override
+  Future<void> saveSaleTransaction({
+    required SaleOrder order,
+    required List<OrderItem> items,
+    required List<OrderPayment> payments,
+    List<String> settledDebtItemIds = const [],
+    DateTime? settledAt,
+  }) async {
+    final paidTimestamp = (settledAt ?? DateTime.now()).toIso8601String();
+    await _database.transaction((txn) async {
+      await txn.insert(
+        'orders',
+        order.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      for (final item in items) {
+        await txn.insert(
+          'order_items',
+          item.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final payment in payments) {
+        await txn.insert(
+          'order_payments',
+          payment.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final debtId in settledDebtItemIds) {
+        await txn.update(
+          'order_items',
+          {
+            'is_paid': 1,
+            'paid_at': paidTimestamp,
+            'updated_at': paidTimestamp,
+          },
+          where: 'id = ?',
+          whereArgs: [debtId],
+        );
+      }
+    });
+  }
+
+  @override
+  Future<void> updateOrderItem(OrderItem item) async {
+    await _database.update(
+      'order_items',
+      item.toMap(),
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+  }
+
+  @override
+  Future<void> settleDebtItem({
+    required OrderItem updatedItem,
+    required SaleOrder settlementOrder,
+    required OrderPayment payment,
+  }) async {
+    await _database.transaction((txn) async {
+      await txn.update(
+        'order_items',
+        updatedItem.toMap(),
+        where: 'id = ?',
+        whereArgs: [updatedItem.id],
+      );
+      await txn.insert(
+        'orders',
+        settlementOrder.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'order_payments',
+        payment.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+}

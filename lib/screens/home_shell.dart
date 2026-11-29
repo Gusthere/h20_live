@@ -1,0 +1,195 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_state.dart';
+import 'dashboard_screen.dart';
+import 'pending_screen.dart';
+import 'pos_screen.dart';
+import 'reports_screen.dart';
+import 'settings_screen.dart';
+
+/// Contenedor principal con navegación inferior pensada para pulgar / una mano.
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key, required this.appState});
+
+  final AppState appState;
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _selectedIndex = 1; // Inicia directo en Mostrador (POS) para agilidad.
+
+  Future<void> _showQuickRateDialog() async {
+    final settings = widget.appState.settings;
+    final ctrl = TextEditingController(
+      text: settings.exchangeRateBs.toStringAsFixed(2),
+    );
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tasa de Cambio'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              settings.isManualRateOverride
+                  ? 'Modo actual: Manual (Override)'
+                  : 'Modo actual: Automático BCV (con caché offline)',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Tasa manual (Bs. por 1 USD)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('api'),
+            child: const Text('Actualizar BCV'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('manual'),
+            child: const Text('Guardar manual'),
+          ),
+        ],
+      ),
+    );
+
+    if (action == 'api') {
+      await widget.appState.refreshExchangeRateFromApi(
+        clearManualOverride: true,
+      );
+    } else if (action == 'manual') {
+      final parsed = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
+      if (parsed != null && parsed > 0) {
+        await widget.appState.setManualExchangeRate(parsed);
+      }
+    }
+    ctrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.appState,
+      builder: (context, _) {
+        if (widget.appState.isLoading) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final settings = widget.appState.settings;
+        final pendingBadgeCount =
+            widget.appState.allPendingDebtItems.length +
+            widget.appState.allPendingDeliveryItems.length;
+
+        final screens = [
+          DashboardScreen(
+            appState: widget.appState,
+            onGoToPos: () => setState(() => _selectedIndex = 1),
+          ),
+          PosScreen(appState: widget.appState),
+          PendingScreen(appState: widget.appState),
+          ReportsScreen(appState: widget.appState),
+        ];
+
+        final titles = ['Inicio', 'Mostrador', 'Pendientes', 'Reportes'];
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(
+              'H2O Live · ${titles[_selectedIndex]}',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+            ),
+            actions: [
+              // Chip de tasa de cambio interactivo (API BCV / Override manual)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: ActionChip(
+                  avatar: widget.appState.isSyncingRate
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          settings.isManualRateOverride
+                              ? Icons.edit_outlined
+                              : Icons.currency_exchange,
+                          size: 16,
+                        ),
+                  label: Text(
+                    '${settings.exchangeRateBs.toStringAsFixed(2)} Bs.',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onPressed: _showQuickRateDialog,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Configuración',
+                icon: const Icon(Icons.settings_outlined),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          SettingsScreen(appState: widget.appState),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          body: IndexedStack(index: _selectedIndex, children: screens),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _selectedIndex,
+            onDestinationSelected: (idx) =>
+                setState(() => _selectedIndex = idx),
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.dashboard_outlined),
+                selectedIcon: Icon(Icons.dashboard),
+                label: 'Inicio',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.point_of_sale_outlined),
+                selectedIcon: Icon(Icons.point_of_sale),
+                label: 'Vender',
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: pendingBadgeCount > 0,
+                  label: Text('$pendingBadgeCount'),
+                  child: const Icon(Icons.pending_actions_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: pendingBadgeCount > 0,
+                  label: Text('$pendingBadgeCount'),
+                  child: const Icon(Icons.pending_actions),
+                ),
+                label: 'Pendientes',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.bar_chart_outlined),
+                selectedIcon: Icon(Icons.bar_chart),
+                label: 'Reportes',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
