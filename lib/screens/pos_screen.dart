@@ -73,6 +73,8 @@ class _PosScreenState extends State<PosScreen> {
     final completed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
+      isDismissible: false,
       useSafeArea: true,
       builder: (ctx) => _CheckoutSheet(
         appState: widget.appState,
@@ -91,36 +93,41 @@ class _PosScreenState extends State<PosScreen> {
     }
   }
 
+  String _priceLabelFor(ProductType product) {
+    final unitBs = PricingService.unitPriceBs(
+      product,
+      widget.appState.settings,
+    );
+    if (product == ProductType.jugOnly20L && unitBs <= 0) {
+      return 'Por definir';
+    }
+    return PricingService.formatBs(unitBs);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = widget.appState.settings;
     final tokens = H2oColors.of(context);
-    final products = ProductType.values;
+    const featuredProduct = ProductType.refill20L;
+    final gridProducts = ProductType.values
+        .where((p) => p != featuredProduct)
+        .toList();
 
     return Column(
       children: [
-        // Cabecera compacta con acceso rápido a Pago Móvil
+        // Cabecera limpia con acceso rápido a Pago Móvil
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Catálogo rápido',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: tokens.ink,
-                      ),
-                    ),
-                    Text(
-                      'Toca para sumar a la orden',
-                      style: TextStyle(fontSize: 12, color: tokens.muted),
-                    ),
-                  ],
+                child: Text(
+                  'Catálogo',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: tokens.ink,
+                  ),
                 ),
               ),
               OutlinedButton.icon(
@@ -149,38 +156,44 @@ class _PosScreenState extends State<PosScreen> {
           ),
         ),
 
-        // Cuadrícula táctil limpia de productos
+        // Catálogo: Recarga 20 L destacada arriba + grilla simétrica 2x3 debajo
         Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.22,
-            ),
-            itemCount: products.length,
-            itemBuilder: (context, index) {
-              final product = products[index];
-              final qty = _cart[product] ?? 0;
-              final unitBs = PricingService.unitPriceBs(product, settings);
-              final unitUsd = PricingService.unitPriceUsd(product, settings);
-              final isPendingDefinition =
-                  product == ProductType.jugOnly20L && unitBs <= 0;
-
-              return _ProductTile(
-                product: product,
-                quantity: qty,
-                priceLabel: isPendingDefinition
-                    ? 'Por definir'
-                    : PricingService.formatBs(unitBs),
-                subLabel: unitUsd != null
-                    ? PricingService.formatUsd(unitUsd)
-                    : 'Tarifa fija Bs.',
-                onTap: () => _increment(product),
-                onDecrement: qty > 0 ? () => _decrement(product) : null,
-              );
-            },
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+            children: [
+              _FeaturedRefillTile(
+                product: featuredProduct,
+                quantity: _cart[featuredProduct] ?? 0,
+                priceLabel: _priceLabelFor(featuredProduct),
+                onTap: () => _increment(featuredProduct),
+                onDecrement: (_cart[featuredProduct] ?? 0) > 0
+                    ? () => _decrement(featuredProduct)
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.56,
+                ),
+                itemCount: gridProducts.length,
+                itemBuilder: (context, index) {
+                  final product = gridProducts[index];
+                  final qty = _cart[product] ?? 0;
+                  return _ProductTile(
+                    product: product,
+                    quantity: qty,
+                    priceLabel: _priceLabelFor(product),
+                    onTap: () => _increment(product),
+                    onDecrement: qty > 0 ? () => _decrement(product) : null,
+                  );
+                },
+              ),
+            ],
           ),
         ),
 
@@ -250,12 +263,12 @@ class _PosScreenState extends State<PosScreen> {
   }
 }
 
-class _ProductTile extends StatelessWidget {
-  const _ProductTile({
+/// Tarjeta destacada de ancho completo para el producto más vendido: Recarga 20 L.
+class _FeaturedRefillTile extends StatelessWidget {
+  const _FeaturedRefillTile({
     required this.product,
     required this.quantity,
     required this.priceLabel,
-    required this.subLabel,
     required this.onTap,
     this.onDecrement,
   });
@@ -263,7 +276,143 @@ class _ProductTile extends StatelessWidget {
   final ProductType product;
   final int quantity;
   final String priceLabel;
-  final String subLabel;
+  final VoidCallback onTap;
+  final VoidCallback? onDecrement;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final selected = quantity > 0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          decoration: BoxDecoration(
+            color: selected ? tokens.refillTint : tokens.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            border: Border.all(
+              color: selected
+                  ? tokens.primary
+                  : tokens.primary.withValues(alpha: 0.45),
+              width: selected ? 2 : 1.3,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: selected ? tokens.primary : tokens.refillTint,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.water_drop_rounded,
+                  size: 24,
+                  color: selected
+                      ? (isDark ? const Color(0xFF062033) : Colors.white)
+                      : tokens.primary,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      product.displayName,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: tokens.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      priceLabel,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.3,
+                        color: tokens.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected) ...[
+                InkWell(
+                  onTap: onDecrement,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: tokens.card,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: tokens.primary),
+                    ),
+                    child: Icon(
+                      Icons.remove_rounded,
+                      size: 18,
+                      color: tokens.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.primary,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '$quantity',
+                    style: TextStyle(
+                      color: isDark ? const Color(0xFF062033) : Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+              ] else
+                Icon(
+                  Icons.add_circle_outline_rounded,
+                  size: 26,
+                  color: tokens.primary.withValues(alpha: 0.75),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tarjeta compacta de producto en la grilla 2x3 (solo precio en Bs., sin ruido).
+class _ProductTile extends StatelessWidget {
+  const _ProductTile({
+    required this.product,
+    required this.quantity,
+    required this.priceLabel,
+    required this.onTap,
+    this.onDecrement,
+  });
+
+  final ProductType product;
+  final int quantity;
+  final String priceLabel;
   final VoidCallback onTap;
   final VoidCallback? onDecrement;
 
@@ -285,7 +434,7 @@ class _ProductTile extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
-          padding: const EdgeInsets.all(13),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: selected
                 ? (isRefill ? tokens.refillTint : tokens.neutralTint)
@@ -304,8 +453,8 @@ class _ProductTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    width: 28,
-                    height: 28,
+                    width: 26,
+                    height: 26,
                     decoration: BoxDecoration(
                       color: chipBg,
                       borderRadius: BorderRadius.circular(8),
@@ -314,7 +463,7 @@ class _ProductTile extends StatelessWidget {
                       isRefill
                           ? Icons.water_drop_outlined
                           : Icons.inventory_2_outlined,
-                      size: 16,
+                      size: 15,
                       color: accentColor,
                     ),
                   ),
@@ -326,8 +475,8 @@ class _ProductTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
-                        height: 1.2,
+                        fontSize: 13,
+                        height: 1.15,
                         color: tokens.ink,
                       ),
                     ),
@@ -358,33 +507,19 @@ class _ProductTile extends StatelessWidget {
                 ],
               ),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          priceLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.2,
-                            color: isRefill ? tokens.primary : tokens.ink,
-                          ),
-                        ),
-                        Text(
-                          subLabel,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: tokens.muted,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      priceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.2,
+                        color: isRefill ? tokens.primary : tokens.ink,
+                      ),
                     ),
                   ),
                   if (onDecrement != null)
@@ -416,11 +551,11 @@ class _ProductTile extends StatelessWidget {
   }
 }
 
-/// Pasarela de pago unificada:
-/// - Por defecto: único pago en Bs. (Efectivo, Pago Móvil o Punto de Venta).
-/// - Detecta y permite anexar deudas previas del cliente seleccionado.
-/// - Opciones avanzadas colapsables: estados especiales por cantidad + cámara,
-///   tolerancia de efectivo (±10 Bs.), pago en USD y pagos múltiples.
+/// Pasarela de pago unificada (<5s por venta estándar):
+/// - Cabecera con total protagonista y resumen compacto de ítems.
+/// - 3 tarjetas táctiles en fila (Efectivo, Pago Móvil, Punto).
+/// - Chip rápido de Cliente (se abre al tocar o al elegir estado especial).
+/// - Tolerancia de efectivo colapsada por defecto (se despliega solo si hace falta).
 class _CheckoutSheet extends StatefulWidget {
   const _CheckoutSheet({
     required this.appState,
@@ -439,10 +574,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   Customer? _selectedCustomer;
   final Set<String> _selectedDebtIds = {};
 
-  // Flujo rápido por defecto: único método en Bs.
-  PaymentMethod _primaryMethod = PaymentMethod.cashBs;
+  // Flujo rápido por defecto: único método en Bs. (Punto primero).
+  PaymentMethod _primaryMethod = PaymentMethod.posCard;
   bool _useSplitPayments = false;
   final List<_SplitRow> _splitRows = [];
+
+  // Controles colapsables para mantener el modal limpio en ventas rápidas
+  bool _showCustomerPicker = false;
+  bool _showCashAdjustment = false;
 
   // Tolerancia de efectivo (monto real recibido editable)
   final TextEditingController _cashReceivedController = TextEditingController();
@@ -503,6 +642,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   double get _consolidatedTotalBs =>
       _currentOrderPayableBs + _selectedDebtsTotalBs;
 
+  String get _orderSummaryLine {
+    return _lines
+        .map((l) => '${l.quantity}× ${l.product.shortLabel}')
+        .join(' · ');
+  }
+
   void _syncDefaultReceivedFields() {
     if (!_customCashEdited) {
       _cashReceivedController.text = _consolidatedTotalBs.toStringAsFixed(
@@ -522,7 +667,6 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
       _selectedCustomer = customer;
       _selectedDebtIds.clear();
       if (customer != null) {
-        // Por defecto preselecciona deudas pendientes para cobro unificado ágil.
         for (final debt in widget.appState.pendingDebtItemsForCustomer(
           customer.id,
         )) {
@@ -534,7 +678,6 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     });
   }
 
-  /// Permite dividir 1 unidad de una línea en otro estado (desglose granular §2.4).
   void _splitLineOneUnit(int index) {
     final line = _lines[index];
     if (line.quantity <= 1) return;
@@ -548,6 +691,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
           status: OrderItemStatus.credit,
         ),
       );
+      _showCustomerPicker = true;
       _customCashEdited = false;
       _syncDefaultReceivedFields();
     });
@@ -563,6 +707,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   void _toggleSplitPayments(bool enabled) {
     setState(() {
+      _errorMessage = null;
       _useSplitPayments = enabled;
       if (enabled && _splitRows.isEmpty) {
         final half = (_consolidatedTotalBs / 2).roundToDouble();
@@ -586,10 +731,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     setState(() => _errorMessage = null);
 
     if (_requiresCustomer && _selectedCustomer == null) {
-      setState(
-        () => _errorMessage =
-            'Selecciona o crea un cliente para registrar fiados, custodia o deudas anexadas.',
-      );
+      setState(() {
+        _showCustomerPicker = true;
+        _errorMessage =
+            'Selecciona o crea un cliente para registrar fiados, custodia o deudas anexadas.';
+      });
       return;
     }
 
@@ -663,11 +809,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
           ),
         );
       } else if (_primaryMethod == PaymentMethod.cashBs) {
-        final receivedBs =
-            double.tryParse(
-              _cashReceivedController.text.replaceAll(',', '.'),
-            ) ??
-            totalDueBs;
+        final receivedBs = _showCashAdjustment
+            ? (double.tryParse(
+                    _cashReceivedController.text.replaceAll(',', '.'),
+                  ) ??
+                  totalDueBs)
+            : totalDueBs;
         if (!PricingService.isWithinCashTolerance(
           expectedBs: totalDueBs,
           receivedBs: receivedBs,
@@ -716,103 +863,305 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     final debts = _customerPendingDebts;
     final totalDueBs = _consolidatedTotalBs;
+    final showCustomerField =
+        _showCustomerPicker || _requiresCustomer || _selectedCustomer != null;
 
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.86,
-        minChildSize: 0.55,
-        maxChildSize: 0.96,
-        builder: (ctx, scrollController) {
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Cobrar Orden',
-                            style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w900,
-                            ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Cabecera compacta
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Cobrar Orden',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                            color: tokens.ink,
                           ),
-                          Text(
-                            'Total a cobrar ahora: ${PricingService.formatBs(totalDueBs)}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF0277BD),
-                            ),
-                          ),
-                        ],
+                        ),
+                        Text(
+                          _orderSummaryLine,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: tokens.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Cerrar',
+                    onPressed: () => Navigator.of(context).pop(false),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: tokens.border),
+
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                children: [
+                  // Tarjeta protagonista del Total
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.refillTint,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: tokens.primary.withValues(alpha: 0.55),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Mostrar Pago Móvil',
-                      onPressed: () => showPagoMovilModal(
-                        ctx,
-                        settings: widget.appState.settings,
-                        amountBs: totalDueBs,
-                      ),
-                      icon: const Icon(Icons.qr_code_2),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'TOTAL A COBRAR',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.6,
+                                  color: tokens.muted,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                PricingService.formatBs(totalDueBs),
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.5,
+                                  color: tokens.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton.filledTonal(
+                          tooltip: 'Mostrar Pago Móvil y QR',
+                          onPressed: () => showPagoMovilModal(
+                            context,
+                            settings: widget.appState.settings,
+                            amountBs: totalDueBs,
+                          ),
+                          icon: Icon(
+                            Icons.qr_code_2_rounded,
+                            color: tokens.primary,
+                          ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      icon: const Icon(Icons.close),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // 1. Selector de método de pago rápido: Punto, Pago Móvil, Efectivo
+                  if (totalDueBs > 0 && !_useSplitPayments) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _PaymentMethodCard(
+                            label: 'Punto',
+                            icon: Icons.credit_card_rounded,
+                            selected: _primaryMethod == PaymentMethod.posCard,
+                            onTap: () => setState(() {
+                              _errorMessage = null;
+                              _primaryMethod = PaymentMethod.posCard;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PaymentMethodCard(
+                            label: 'Pago Móvil',
+                            icon: Icons.phone_android_rounded,
+                            selected: _primaryMethod == PaymentMethod.pagoMovil,
+                            onTap: () => setState(() {
+                              _errorMessage = null;
+                              _primaryMethod = PaymentMethod.pagoMovil;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PaymentMethodCard(
+                            label: 'Efectivo',
+                            icon: Icons.payments_outlined,
+                            selected: _primaryMethod == PaymentMethod.cashBs,
+                            onTap: () => setState(() {
+                              _errorMessage = null;
+                              _primaryMethod = PaymentMethod.cashBs;
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // 2. Chips rápidos en una misma fila (sin saltos bruscos de vista)
+                  if (!showCustomerField ||
+                      (totalDueBs > 0 &&
+                          !_useSplitPayments &&
+                          _primaryMethod == PaymentMethod.cashBs &&
+                          !_showCashAdjustment)) ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (!showCustomerField)
+                          ActionChip(
+                            key: const Key('chip_add_customer'),
+                            avatar: Icon(
+                              Icons.person_add_alt_1_outlined,
+                              size: 16,
+                              color: tokens.primary,
+                            ),
+                            label: Text(
+                              'Asociar cliente',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.ink,
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() => _showCustomerPicker = true);
+                            },
+                          ),
+                        if (totalDueBs > 0 &&
+                            !_useSplitPayments &&
+                            _primaryMethod == PaymentMethod.cashBs &&
+                            !_showCashAdjustment)
+                          ActionChip(
+                            key: const Key('chip_cash_tolerance'),
+                            avatar: Icon(
+                              Icons.tune_rounded,
+                              size: 16,
+                              color: tokens.muted,
+                            ),
+                            label: Text(
+                              'Sencillo (±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.ink,
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() => _showCashAdjustment = true);
+                            },
+                          ),
+                      ],
                     ),
                   ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                  children: [
-                    // 1. Selector de Cliente con Autocompletado (debounce 350ms)
+
+                  // Campo de sencillo expandido (solo si el operador toca el chip)
+                  if (totalDueBs > 0 &&
+                      !_useSplitPayments &&
+                      _primaryMethod == PaymentMethod.cashBs &&
+                      _showCashAdjustment) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _cashReceivedController,
+                            keyboardType:
+                                const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                            onChanged: (_) {
+                              _customCashEdited = true;
+                              if (_errorMessage != null) {
+                                setState(() => _errorMessage = null);
+                              }
+                            },
+                            decoration: InputDecoration(
+                              labelText:
+                                  'Efectivo recibido (±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
+                              suffixText: 'Bs.',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'Usar monto exacto',
+                          onPressed: () {
+                            setState(() {
+                              _showCashAdjustment = false;
+                              _customCashEdited = false;
+                              _errorMessage = null;
+                              _syncDefaultReceivedFields();
+                            });
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                  ],
+
+                  if (showCustomerField) ...[
+                    const SizedBox(height: 10),
                     CustomerAutocompleteField(
                       appState: widget.appState,
                       selectedCustomer: _selectedCustomer,
                       required: _requiresCustomer,
                       onSelected: _onCustomerSelected,
                     ),
+                  ],
 
-                    // 2. Banner automático de Deuda Previa (Checkout Unificado §2.3)
+                    // Banner automático de Deuda Previa (Checkout Unificado §2.3)
                     if (debts.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: H2oColors.of(ctx).warningBg,
+                          color: tokens.warningBg,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: H2oColors.of(ctx).warningBorder,
-                          ),
+                          border: Border.all(color: tokens.warningBorder),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.warning_amber_rounded,
-                                  color: Color(0xFFE65100),
+                                  color: tokens.warningBorder,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     'Deuda previa detectada (${debts.length})',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontWeight: FontWeight.w800,
-                                      color: Color(0xFFE65100),
+                                      color: tokens.ink,
                                     ),
                                   ),
                                 ),
@@ -879,78 +1228,25 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                       ),
                     ],
 
-                    const SizedBox(height: 14),
-
-                    // 3. Flujo Rápido Predeterminado: Método único en Bs.
-                    if (totalDueBs > 0 && !_useSplitPayments) ...[
-                      Text(
-                        'Método de pago rápido (Bs.)',
-                        style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final method in [
-                            PaymentMethod.cashBs,
-                            PaymentMethod.pagoMovil,
-                            PaymentMethod.posCard,
-                          ])
-                            ChoiceChip(
-                              label: Text(method.label),
-                              selected: _primaryMethod == method,
-                              onSelected: (_) => setState(() {
-                                _primaryMethod = method;
-                              }),
-                            ),
-                        ],
-                      ),
-                      if (_primaryMethod == PaymentMethod.cashBs) ...[
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _cashReceivedController,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          onChanged: (_) {
-                            _customCashEdited = true;
-                            if (_errorMessage != null) {
-                              setState(() => _errorMessage = null);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText:
-                                'Efectivo real recibido (tolerancia ±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
-                            border: const OutlineInputBorder(),
-                            isDense: true,
-                            suffixText: 'Bs.',
-                          ),
-                        ),
-                      ],
-                    ],
-
                     const SizedBox(height: 12),
 
-                    // 4. Opciones Avanzadas Colapsables (§2.3, §2.4, §3.2)
+                    // 3. Opciones Avanzadas Colapsables (§2.3, §2.4, §3.2)
                     Card(
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(
-                          color: Theme.of(ctx).colorScheme.outlineVariant,
-                        ),
-                      ),
                       child: ExpansionTile(
-                        title: const Text(
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        dense: true,
+                        title: Text(
                           'Estados especiales, custodia y foto',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: tokens.ink,
+                          ),
                         ),
-                        subtitle: const Text(
-                          'Fiado, envase en local, por traer o desglose parcial',
-                          style: TextStyle(fontSize: 12),
+                        subtitle: Text(
+                          'Fiado, envase en local, por traer o desglose',
+                          style: TextStyle(fontSize: 12, color: tokens.muted),
                         ),
                         childrenPadding: const EdgeInsets.fromLTRB(
                           12,
@@ -972,6 +1268,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                         ? (_lines[i].jugIsFilled ?? false)
                                         : null,
                                   );
+                                  if (newStatus.requiresCustomer) {
+                                    _showCustomerPicker = true;
+                                  }
                                   _customCashEdited = false;
                                   _syncDefaultReceivedFields();
                                 });
@@ -996,21 +1295,21 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     const SizedBox(height: 8),
 
                     Card(
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(
-                          color: Theme.of(ctx).colorScheme.outlineVariant,
-                        ),
-                      ),
                       child: ExpansionTile(
-                        title: const Text(
-                          'Opciones avanzadas de pago (USD / Mixto)',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        dense: true,
+                        title: Text(
+                          'Pago en divisas (USD) o mixto',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: tokens.ink,
+                          ),
                         ),
-                        subtitle: const Text(
-                          'Divisas en efectivo o dividir entre varios métodos',
-                          style: TextStyle(fontSize: 12),
+                        subtitle: Text(
+                          'Cobrar en dólares o dividir entre varios métodos',
+                          style: TextStyle(fontSize: 12, color: tokens.muted),
                         ),
                         childrenPadding: const EdgeInsets.fromLTRB(
                           12,
@@ -1030,10 +1329,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                             CheckboxListTile(
                               dense: true,
                               contentPadding: EdgeInsets.zero,
-                              title: const Text('Pagar en Divisas (USD efectivo)'),
+                              title: const Text(
+                                'Pagar en Divisas (USD efectivo)',
+                              ),
                               value: _primaryMethod == PaymentMethod.cashUsd,
                               onChanged: (checked) {
                                 setState(() {
+                                  _errorMessage = null;
                                   _primaryMethod = checked == true
                                       ? PaymentMethod.cashUsd
                                       : PaymentMethod.cashBs;
@@ -1050,8 +1352,6 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 decoration: const InputDecoration(
                                   labelText: 'Monto recibido en USD',
                                   prefixText: '\$ ',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
                                 ),
                               ),
                           ] else ...[
@@ -1062,37 +1362,33 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                   children: [
                                     Expanded(
                                       flex: 3,
-                                      child: DropdownButtonFormField<PaymentMethod>(
-                                        initialValue: _splitRows[i].method,
-                                        isDense: true,
-                                        decoration: const InputDecoration(
-                                          border: OutlineInputBorder(),
-                                          contentPadding: EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 8,
-                                          ),
-                                        ),
-                                        items: PaymentMethod.values
-                                            .map(
-                                              (m) => DropdownMenuItem(
-                                                value: m,
-                                                child: Text(
-                                                  m.label,
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
+                                      child:
+                                          DropdownButtonFormField<
+                                            PaymentMethod
+                                          >(
+                                            initialValue: _splitRows[i].method,
+                                            isDense: true,
+                                            items: PaymentMethod.values
+                                                .map(
+                                                  (m) => DropdownMenuItem(
+                                                    value: m,
+                                                    child: Text(
+                                                      m.label,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
-                                              ),
-                                            )
-                                            .toList(),
-                                        onChanged: (m) {
-                                          if (m != null) {
-                                            setState(
-                                              () => _splitRows[i].method = m,
-                                            );
-                                          }
-                                        },
-                                      ),
+                                                )
+                                                .toList(),
+                                            onChanged: (m) {
+                                              if (m != null) {
+                                                setState(
+                                                  () => _splitRows[i].method = m,
+                                                );
+                                              }
+                                            },
+                                          ),
                                     ),
                                     const SizedBox(width: 8),
                                     Expanded(
@@ -1104,8 +1400,6 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                               decimal: true,
                                             ),
                                         decoration: InputDecoration(
-                                          border: const OutlineInputBorder(),
-                                          isDense: true,
                                           suffixText: _splitRows[i].method.isUsd
                                               ? 'USD'
                                               : 'Bs.',
@@ -1153,13 +1447,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                   ],
                 ),
               ),
+
+              // Pie fijo con banner de error inline + botón principal centrado
               Container(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                 decoration: BoxDecoration(
-                  color: H2oColors.of(ctx).card,
-                  border: Border(
-                    top: BorderSide(color: H2oColors.of(ctx).border),
-                  ),
+                  color: tokens.card,
+                  border: Border(top: BorderSide(color: tokens.border)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1174,18 +1468,16 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                         ),
                         margin: const EdgeInsets.only(bottom: 10),
                         decoration: BoxDecoration(
-                          color: H2oColors.of(
-                            ctx,
-                          ).danger.withValues(alpha: 0.14),
+                          color: tokens.danger.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: H2oColors.of(ctx).danger),
+                          border: Border.all(color: tokens.danger),
                         ),
                         child: Row(
                           children: [
                             Icon(
                               Icons.error_outline_rounded,
                               size: 20,
-                              color: H2oColors.of(ctx).danger,
+                              color: tokens.danger,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -1194,7 +1486,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: H2oColors.of(ctx).ink,
+                                  color: tokens.ink,
                                 ),
                               ),
                             ),
@@ -1241,8 +1533,68 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                 ),
               ),
             ],
-          );
-        },
+          ),
+      ),
+    );
+  }
+}
+
+class _PaymentMethodCard extends StatelessWidget {
+  const _PaymentMethodCard({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+          decoration: BoxDecoration(
+            color: selected ? tokens.refillTint : tokens.card,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? tokens.primary : tokens.border,
+              width: selected ? 1.8 : 1,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: selected ? tokens.primary : tokens.muted,
+              ),
+              const SizedBox(height: 5),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? tokens.primary : tokens.ink,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1271,6 +1623,7 @@ class _DraftLineEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     final hasPhoto =
         line.photoPath != null &&
         line.photoPath!.isNotEmpty &&
@@ -1280,9 +1633,7 @@ class _DraftLineEditor extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Theme.of(
-          context,
-        ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        color: tokens.neutralTint,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -1293,7 +1644,10 @@ class _DraftLineEditor extends StatelessWidget {
               Expanded(
                 child: Text(
                   '${line.quantity}x ${line.product.displayName}',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: tokens.ink,
+                  ),
                 ),
               ),
               if (onSplitOne != null)
@@ -1310,11 +1664,7 @@ class _DraftLineEditor extends StatelessWidget {
           DropdownButtonFormField<OrderItemStatus>(
             initialValue: line.status,
             isDense: true,
-            decoration: const InputDecoration(
-              labelText: 'Estado',
-              border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            ),
+            decoration: const InputDecoration(labelText: 'Estado'),
             items: OrderItemStatus.values
                 .map(
                   (s) => DropdownMenuItem(

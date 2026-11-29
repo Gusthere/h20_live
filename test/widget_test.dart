@@ -52,10 +52,9 @@ void main() {
     // Pantalla inicial: Mostrador POS
     expect(find.text('Mostrador'), findsOneWidget);
 
-    // Agregar 1 recarga 20L (45 Bs.) + 1 botella 1L (50 Bs.) = 95 Bs.
+    // Agregar 1 recarga 20L (45 Bs.) + 1 botella 1L (50 Bs.) = 95 Bs. (ambos visibles sin scroll)
     await tester.tap(find.text('Recarga 20 L'));
     await tester.pump();
-    await tester.scrollUntilVisible(find.text('Botella 1 L'), 120);
     await tester.tap(find.text('Botella 1 L'));
     await tester.pump();
 

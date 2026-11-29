@@ -22,8 +22,8 @@ extension ProductTypeX on ProductType {
     ProductType.refill10L => 'Recarga 10 L',
     ProductType.refill5L => 'Recarga 5 L',
     ProductType.bottle1L => 'Botella 1 L',
-    ProductType.jugWithRefill20L => 'Envase 20 L + Recarga',
-    ProductType.jugOnly20L => 'Solo Envase 20 L',
+    ProductType.jugWithRefill20L => 'Envase 20\u00A0L + Recarga',
+    ProductType.jugOnly20L => 'Solo Envase 20\u00A0L',
   };
 
   String get shortLabel => switch (this) {
