@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:h20_live/app/app_state.dart';
+import 'package:h20_live/app/app_theme.dart';
 import 'package:h20_live/data/in_memory_repository.dart';
 import 'package:h20_live/models/app_settings.dart';
 import 'package:h20_live/models/venezuelan_banks.dart';
@@ -94,7 +95,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      MaterialApp(home: SettingsScreen(appState: appState)),
+      MaterialApp(
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        home: SettingsScreen(appState: appState),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -133,7 +138,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('btn_save_settings_top')));
+    await tester.tap(find.byKey(const Key('btn_save_settings')));
     await tester.pumpAndSettle();
 
     expect(appState.settings.pagoMovilBankCode, '0134');

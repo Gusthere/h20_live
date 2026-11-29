@@ -1,4 +1,36 @@
+import 'package:material_ui/material_ui.dart';
+
 import 'venezuelan_banks.dart';
+
+/// Preferencia visual de tema (sigue al sistema, claro u oscuro).
+enum AppThemePreference {
+  system,
+  light,
+  dark,
+}
+
+extension AppThemePreferenceX on AppThemePreference {
+  String get code => name;
+
+  String get label => switch (this) {
+    AppThemePreference.system => 'Sistema',
+    AppThemePreference.light => 'Claro',
+    AppThemePreference.dark => 'Oscuro',
+  };
+
+  ThemeMode get themeMode => switch (this) {
+    AppThemePreference.system => ThemeMode.system,
+    AppThemePreference.light => ThemeMode.light,
+    AppThemePreference.dark => ThemeMode.dark,
+  };
+
+  static AppThemePreference fromCode(String? code) {
+    return AppThemePreference.values.firstWhere(
+      (e) => e.name == code,
+      orElse: () => AppThemePreference.system,
+    );
+  }
+}
 
 /// Política para calcular el cobro de fiados pendientes.
 enum DebtRatePolicy {
@@ -44,6 +76,7 @@ class AppSettings {
     this.pagoMovilDocType = '',
     this.pagoMovilIdNumber = '',
     this.pagoMovilQrPath,
+    this.themePreference = AppThemePreference.system,
     this.updatedAt,
   });
 
@@ -95,6 +128,9 @@ class AppSettings {
   /// Ruta local de la imagen QR ya validada y recortada.
   final String? pagoMovilQrPath;
 
+  /// Preferencia de tema de la interfaz (sistema, claro u oscuro).
+  final AppThemePreference themePreference;
+
   final DateTime? updatedAt;
 
   /// Nombre formateado del banco para UI y WhatsApp: `(0134) - Banesco`.
@@ -134,6 +170,7 @@ class AppSettings {
     String? pagoMovilIdNumber,
     String? pagoMovilQrPath,
     bool clearQrPath = false,
+    AppThemePreference? themePreference,
     DateTime? updatedAt,
   }) {
     return AppSettings(
@@ -155,6 +192,7 @@ class AppSettings {
       pagoMovilQrPath: clearQrPath
           ? null
           : (pagoMovilQrPath ?? this.pagoMovilQrPath),
+      themePreference: themePreference ?? this.themePreference,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -177,6 +215,7 @@ class AppSettings {
     'pago_movil_doc_type': pagoMovilDocType,
     'pago_movil_id_number': pagoMovilIdNumber,
     'pago_movil_qr_path': pagoMovilQrPath,
+    'theme_mode': themePreference.code,
     'updated_at': (updatedAt ?? DateTime.now()).toIso8601String(),
   };
 
@@ -203,6 +242,9 @@ class AppSettings {
       pagoMovilDocType: (map['pago_movil_doc_type'] as String?) ?? '',
       pagoMovilIdNumber: (map['pago_movil_id_number'] as String?) ?? '',
       pagoMovilQrPath: map['pago_movil_qr_path'] as String?,
+      themePreference: AppThemePreferenceX.fromCode(
+        map['theme_mode'] as String?,
+      ),
       updatedAt: map['updated_at'] != null
           ? DateTime.tryParse(map['updated_at'] as String)
           : null,

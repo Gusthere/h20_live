@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_theme.dart';
 import '../models/order.dart';
 import '../services/pricing_service.dart';
 
@@ -112,6 +113,7 @@ class _BarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -122,21 +124,25 @@ class _BarItem extends StatelessWidget {
               child: Text(
                 label,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                style: TextStyle(
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w600,
+                  color: tokens.ink,
                 ),
               ),
             ),
             const SizedBox(width: 8),
             Text(
               valueLabel,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              style: TextStyle(
+                fontSize: 12.5,
                 fontWeight: FontWeight.w800,
+                color: tokens.ink,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 5),
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
           child: SizedBox(
@@ -150,7 +156,7 @@ class _BarItem extends StatelessWidget {
                   children: [
                     Container(
                       width: constraints.maxWidth,
-                      color: const Color(0xFFE9EFF4),
+                      color: tokens.neutralTint,
                     ),
                     Container(width: barWidth, color: color),
                   ],

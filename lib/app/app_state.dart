@@ -96,6 +96,16 @@ class AppState extends ChangeNotifier {
   String? get rateStatusNote => _rateStatusNote;
   MediaService get mediaService => _mediaService;
 
+  /// Indica si la tasa ya fue consultada hoy (fecha local del dispositivo).
+  bool get hasRateFetchedToday {
+    final updated = _settings.rateUpdatedAt;
+    if (updated == null) return false;
+    final now = DateTime.now();
+    return updated.year == now.year &&
+        updated.month == now.month &&
+        updated.day == now.day;
+  }
+
   Future<void> init({bool fetchRateOnStartup = true}) async {
     _isLoading = true;
     notifyListeners();
@@ -106,8 +116,10 @@ class AppState extends ChangeNotifier {
     _isLoading = false;
     notifyListeners();
 
-    if (fetchRateOnStartup && !_settings.isManualRateOverride) {
-      // Consulta en segundo plano: nunca bloquea el arranque sin internet.
+    if (fetchRateOnStartup &&
+        !_settings.isManualRateOverride &&
+        !hasRateFetchedToday) {
+      // Consulta solo 1 vez al día en segundo plano sin bloquear el arranque.
       refreshExchangeRateFromApi();
     }
   }
@@ -123,35 +135,57 @@ class AppState extends ChangeNotifier {
 
   // --- Tasa de Cambio y Configuración ---
 
-  Future<bool> refreshExchangeRateFromApi({bool clearManualOverride = false}) async {
-    _isSyncingRate = true;
-    notifyListeners();
-
-    final result = await _exchangeRateService.fetchOfficialRate();
-    _isSyncingRate = false;
-
-    if (result == null) {
-      _rateStatusNote = 'Sin conexión — usando tasa en caché';
-      notifyListeners();
-      return false;
-    }
-
-    if (_settings.isManualRateOverride && !clearManualOverride) {
-      _rateStatusNote = 'Tasa manual activa (BCV: ${result.rateBs.toStringAsFixed(2)} Bs.)';
-      notifyListeners();
+  Future<bool> refreshExchangeRateFromApi({
+    bool clearManualOverride = false,
+    bool forceFetch = false,
+  }) async {
+    if (_isSyncingRate) return false;
+    if (!forceFetch &&
+        !clearManualOverride &&
+        !_settings.isManualRateOverride &&
+        hasRateFetchedToday) {
       return true;
     }
 
+    _isSyncingRate = true;
+    notifyListeners();
+
+    try {
+      final result = await _exchangeRateService.fetchOfficialRate();
+      if (result == null) {
+        _rateStatusNote = 'Sin conexión — usando tasa en caché';
+        return false;
+      }
+
+      if (_settings.isManualRateOverride && !clearManualOverride) {
+        _rateStatusNote =
+            'Tasa manual activa (BCV: ${result.rateBs.toStringAsFixed(2)} Bs.)';
+        return true;
+      }
+
+      _settings = _settings.copyWith(
+        exchangeRateBs: result.rateBs,
+        isManualRateOverride: false,
+        rateUpdatedAt: result.fetchedAt,
+        updatedAt: DateTime.now(),
+      );
+      _rateStatusNote = 'Actualizada desde ${result.source}';
+      await _repository.saveSettings(_settings);
+      return true;
+    } finally {
+      _isSyncingRate = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setThemePreference(AppThemePreference preference) async {
+    if (_settings.themePreference == preference) return;
     _settings = _settings.copyWith(
-      exchangeRateBs: result.rateBs,
-      isManualRateOverride: false,
-      rateUpdatedAt: result.fetchedAt,
+      themePreference: preference,
       updatedAt: DateTime.now(),
     );
-    _rateStatusNote = 'Actualizada desde ${result.source}';
     await _repository.saveSettings(_settings);
     notifyListeners();
-    return true;
   }
 
   Future<void> setManualExchangeRate(double rateBs) async {

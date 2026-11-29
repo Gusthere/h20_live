@@ -11,7 +11,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   Database? _db;
 
@@ -51,6 +51,7 @@ class SqliteAppRepository implements AppRepository {
             pago_movil_doc_type TEXT NOT NULL,
             pago_movil_id_number TEXT NOT NULL,
             pago_movil_qr_path TEXT,
+            theme_mode TEXT NOT NULL DEFAULT 'system',
             updated_at TEXT NOT NULL
           )
         ''');
@@ -143,6 +144,11 @@ class SqliteAppRepository implements AppRepository {
           );
           await db.execute(
             "ALTER TABLE settings ADD COLUMN pago_movil_id_number TEXT NOT NULL DEFAULT ''",
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            "ALTER TABLE settings ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'",
           );
         }
       },

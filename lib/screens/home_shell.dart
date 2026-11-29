@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/app_theme.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
 import 'pos_screen.dart';
@@ -67,6 +68,7 @@ class _HomeShellState extends State<HomeShell> {
     if (action == 'api') {
       await widget.appState.refreshExchangeRateFromApi(
         clearManualOverride: true,
+        forceFetch: true,
       );
     } else if (action == 'manual') {
       final parsed = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
@@ -104,18 +106,41 @@ class _HomeShellState extends State<HomeShell> {
         ];
 
         final titles = ['Inicio', 'Mostrador', 'Pendientes', 'Reportes'];
+        final tokens = H2oColors.of(context);
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(
-              'H2O Live · ${titles[_selectedIndex]}',
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.water_drop_rounded,
+                  size: 20,
+                  color: tokens.primary,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    titles[_selectedIndex],
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(1),
+              child: Divider(height: 1, color: tokens.border),
             ),
             actions: [
               // Chip de tasa de cambio interactivo (API BCV / Override manual)
               Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: ActionChip(
+                  backgroundColor: tokens.refillTint,
+                  side: BorderSide(color: tokens.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
                   avatar: widget.appState.isSyncingRate
                       ? const SizedBox(
                           width: 14,
@@ -127,12 +152,14 @@ class _HomeShellState extends State<HomeShell> {
                               ? Icons.edit_outlined
                               : Icons.currency_exchange,
                           size: 16,
+                          color: tokens.primary,
                         ),
                   label: Text(
                     '${settings.exchangeRateBs.toStringAsFixed(2)} Bs.',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 12,
+                      color: tokens.ink,
                     ),
                   ),
                   onPressed: _showQuickRateDialog,

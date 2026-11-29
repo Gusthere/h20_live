@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../screens/home_shell.dart';
 import 'app_state.dart';
+import 'app_theme.dart';
+import '../models/app_settings.dart';
 
 /// Aplicación principal de H2O Live.
 class H2oLiveApp extends StatelessWidget {
@@ -11,21 +13,18 @@ class H2oLiveApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'H2O Live',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0277BD),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: false,
-          surfaceTintColor: Colors.transparent,
-        ),
-      ),
-      home: HomeShell(appState: appState),
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'H2O Live',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: appState.settings.themePreference.themeMode,
+          home: HomeShell(appState: appState),
+        );
+      },
     );
   }
 }

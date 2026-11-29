@@ -10,7 +10,7 @@ sincronización en la nube (Fase 2).
 - Persistencia local-first en SQLite (`sqflite`) tras la interfaz `AppRepository`
   (`SqliteAppRepository` en producción, `InMemoryAppRepository` en pruebas).
 - Estructura en `lib/`:
-  - `app/` (`app.dart`, `app_state.dart`): tema, raíz y estado central.
+  - `app/` (`app.dart`, `app_state.dart`, `app_theme.dart`): tema claro/oscuro, tokens `H2oColors`, raíz y estado central.
   - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank_levels.dart`, `venezuelan_banks.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`.
   - `services/`: `pricing_service.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`.
@@ -25,7 +25,8 @@ sincronización en la nube (Fase 2).
   de pago; opciones complejas (USD, pagos divididos, estados especiales y cámara) van en
   secciones colapsables para no entorpecer ventas rápidas.
 - Diseño limpio, legible y responsive para pantallas móviles angostas (probar a ~360–412 px de
-  ancho evitando `RenderFlex overflow`).
+  ancho evitando `RenderFlex overflow`). Usar siempre los tokens semánticos de `AppTheme` / `H2oColors`
+  para mantener coherencia en modo claro y oscuro sin colores hex sueltos en las pantallas.
 - Reglas de negocio puras (precios, redondeo, valoración de deudas, tolerancia de efectivo)
   viven en `PricingService`, desacopladas de la UI y cubiertas por pruebas unitarias.
 

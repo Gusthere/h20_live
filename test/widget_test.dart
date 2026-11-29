@@ -50,7 +50,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Pantalla inicial: Mostrador POS
-    expect(find.text('H2O Live · Mostrador'), findsOneWidget);
+    expect(find.text('Mostrador'), findsOneWidget);
 
     // Agregar 1 recarga 20L (45 Bs.) + 1 botella 1L (50 Bs.) = 95 Bs.
     await tester.tap(find.text('Recarga 20 L'));
@@ -59,7 +59,7 @@ void main() {
     await tester.tap(find.text('Botella 1 L'));
     await tester.pump();
 
-    expect(find.text('2 unidades en orden'), findsOneWidget);
+    expect(find.text('2 unidades'), findsOneWidget);
 
     // Abrir modal rápido de Pago Móvil
     await tester.tap(find.byKey(const Key('btn_quick_pago_movil')));

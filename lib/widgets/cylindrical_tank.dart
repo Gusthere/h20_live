@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_theme.dart';
+
 /// Gráfico interactivo de tanque cilíndrico vertical (tipo torre).
 ///
 /// En modo interactivo permite arrastrar verticalmente el nivel del líquido
@@ -44,7 +46,8 @@ class CylindricalTankWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final activeColor = _isLow ? const Color(0xFFD9534F) : baseWaterColor;
+    final tokens = H2oColors.of(context);
+    final activeColor = _isLow ? tokens.danger : baseWaterColor;
     final interactive = onChanged != null;
 
     Widget tankDrawing = SizedBox(
@@ -70,12 +73,12 @@ class CylindricalTankWidget extends StatelessWidget {
                   vertical: compact ? 2 : 4,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.88),
+                  color: tokens.card.withValues(alpha: 0.92),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: _isLow
-                        ? const Color(0xFFD9534F)
-                        : activeColor.withValues(alpha: 0.4),
+                        ? tokens.danger
+                        : activeColor.withValues(alpha: 0.45),
                   ),
                 ),
                 child: Text(
@@ -83,9 +86,7 @@ class CylindricalTankWidget extends StatelessWidget {
                   style: TextStyle(
                     fontSize: compact ? 13 : 18,
                     fontWeight: FontWeight.w800,
-                    color: _isLow
-                        ? const Color(0xFFB71C1C)
-                        : const Color(0xFF0B3C5D),
+                    color: _isLow ? tokens.danger : tokens.ink,
                   ),
                 ),
               ),

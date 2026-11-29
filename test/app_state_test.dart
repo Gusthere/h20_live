@@ -210,5 +210,15 @@ void main() {
       );
       expect(withoutPm, isNot(contains('(0134) - Banesco')));
     });
+
+    test('solo consulta tasa 1 vez al día y guarda preferencia de tema', () async {
+      await state.updateSettings(
+        state.settings.copyWith(rateUpdatedAt: DateTime.now()),
+      );
+      expect(state.hasRateFetchedToday, isTrue);
+
+      await state.setThemePreference(AppThemePreference.dark);
+      expect(state.settings.themePreference, AppThemePreference.dark);
+    });
   });
 }

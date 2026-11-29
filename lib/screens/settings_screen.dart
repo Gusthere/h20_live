@@ -4,12 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/app_theme.dart';
 import '../models/app_settings.dart';
 import '../models/venezuelan_banks.dart';
 import '../services/pricing_service.dart';
 
-/// Configuración de precios base, tasa BCV/manual, redondeo,
-/// política de cobro de fiados y datos/QR de Pago Móvil (§2.1, §2.2, §2.3, §2.4).
+/// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
+/// con soporte completo para modo claro y oscuro.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.appState});
 
@@ -37,6 +38,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late bool _isManualRate;
   late bool _roundingEnabled;
   late DebtRatePolicy _debtRatePolicy;
+  late AppThemePreference _themePreference;
   bool _isProcessingQr = false;
 
   @override
@@ -67,13 +69,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _phoneCtrl = TextEditingController(text: s.pagoMovilPhone);
     _idNumberCtrl = TextEditingController(text: s.pagoMovilIdNumber);
 
-    _selectedBankCode = VenezuelanBanks.findByCode(s.pagoMovilBankCode)?.code ??
-        '';
+    _selectedBankCode =
+        VenezuelanBanks.findByCode(s.pagoMovilBankCode)?.code ?? '';
     _selectedDocType =
         PagoMovilDocType.fromCode(s.pagoMovilDocType) ?? PagoMovilDocType.v;
     _isManualRate = s.isManualRateOverride;
     _roundingEnabled = s.roundingEnabled;
     _debtRatePolicy = s.debtRatePolicy;
+    _themePreference = s.themePreference;
   }
 
   @override
@@ -95,22 +98,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String? _validatePositiveDouble(String? value, String label) {
     final parsed = _tryParseDouble(value);
-    if (parsed == null) return 'Ingresa un número válido en $label';
-    if (parsed <= 0) return '$label debe ser mayor a 0';
+    if (parsed == null) return 'Número inválido';
+    if (parsed <= 0) return '$label debe ser > 0';
     return null;
   }
 
   String? _validateNonNegativeDouble(String? value, String label) {
     final parsed = _tryParseDouble(value);
-    if (parsed == null) return 'Ingresa un número válido en $label';
-    if (parsed < 0) return '$label no puede ser negativo';
+    if (parsed == null) return 'Número inválido';
+    if (parsed < 0) return '$label debe ser ≥ 0';
     return null;
   }
 
   String? _validateRoundingMultiple(String? value) {
     final parsed = int.tryParse((value ?? '').trim());
-    if (parsed == null) return 'Ingresa un entero válido';
-    if (parsed < 1 || parsed > 1000) return 'Debe estar entre 1 y 1000';
+    if (parsed == null) return 'Entero inválido';
+    if (parsed < 1 || parsed > 1000) return 'Entre 1 y 1000';
     return null;
   }
 
@@ -119,13 +122,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (form == null || !form.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Revisa los campos con error antes de guardar.'),
+          content: Text('Revisa los campos marcados antes de guardar.'),
         ),
       );
       return;
     }
 
     final current = widget.appState.settings;
+    final switchedFromManualToApi =
+        current.isManualRateOverride && !_isManualRate;
     final cleanIdNumber = _idNumberCtrl.text.trim();
     final updated = current.copyWith(
       baseRefill20LUsd: _tryParseDouble(_base20LUsdCtrl.text)!,
@@ -144,9 +149,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       pagoMovilPhone: _phoneCtrl.text.trim(),
       pagoMovilDocType: cleanIdNumber.isEmpty ? '' : _selectedDocType.code,
       pagoMovilIdNumber: cleanIdNumber,
+      themePreference: _themePreference,
     );
 
     await widget.appState.updateSettings(updated);
+    if (switchedFromManualToApi) {
+      // Al pasar de modo manual a API, sincroniza la tasa inmediatamente.
+      widget.appState.refreshExchangeRateFromApi(
+        clearManualOverride: true,
+        forceFetch: true,
+      );
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Configuración guardada')),
@@ -158,6 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _refreshRateApi() async {
     final ok = await widget.appState.refreshExchangeRateFromApi(
       clearManualOverride: true,
+      forceFetch: true,
     );
     if (!mounted) return;
     setState(() {
@@ -170,7 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: Text(
           ok
               ? 'Tasa BCV actualizada: ${PricingService.formatBs(widget.appState.settings.exchangeRateBs)}'
-              : 'No se pudo consultar la API; se conserva la tasa en caché.',
+              : 'Sin conexión; se mantiene la tasa en caché.',
         ),
       ),
     );
@@ -199,6 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     final qrPath = widget.appState.settings.pagoMovilQrPath;
     final hasQr =
         qrPath != null && qrPath.isNotEmpty && File(qrPath).existsSync();
@@ -206,346 +221,502 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Configuración'),
-        actions: [
-          TextButton.icon(
-            key: const Key('btn_save_settings_top'),
-            onPressed: _saveAll,
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('Guardar'),
-          ),
-        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: tokens.border),
+        ),
       ),
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
-            const _SectionHeader('Tasa de cambio (BCV / Manual)'),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _exchangeRateCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+            // 0. Apariencia (Sistema / Claro / Oscuro)
+            _SettingsCard(
+              icon: Icons.palette_outlined,
+              title: 'Apariencia',
+              subtitle: 'Elige modo claro, oscuro o según el sistema',
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<AppThemePreference>(
+                  key: const Key('segmented_theme_mode'),
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: AppThemePreference.system,
+                      label: Text('Sistema', maxLines: 1),
+                      icon: Icon(Icons.brightness_auto_rounded, size: 17),
                     ),
-                    validator: (v) => _validatePositiveDouble(v, 'la tasa'),
-                    onChanged: (_) {
-                      if (!_isManualRate) {
-                        setState(() => _isManualRate = true);
-                      }
-                    },
-                    decoration: const InputDecoration(
-                      labelText: 'Tasa Bs. por 1 USD',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+                    ButtonSegment(
+                      value: AppThemePreference.light,
+                      label: Text('Claro', maxLines: 1),
+                      icon: Icon(Icons.light_mode_outlined, size: 17),
                     ),
-                  ),
+                    ButtonSegment(
+                      value: AppThemePreference.dark,
+                      label: Text('Oscuro', maxLines: 1),
+                      icon: Icon(Icons.dark_mode_outlined, size: 17),
+                    ),
+                  ],
+                  selected: {_themePreference},
+                  onSelectionChanged: (selected) {
+                    final next = selected.first;
+                    setState(() => _themePreference = next);
+                    widget.appState.setThemePreference(next);
+                  },
                 ),
-                const SizedBox(width: 8),
-                FilledButton.tonalIcon(
-                  onPressed: widget.appState.isSyncingRate
-                      ? null
-                      : _refreshRateApi,
-                  icon: const Icon(Icons.sync),
-                  label: const Text('BCV API'),
-                ),
-              ],
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Anulación manual (Override)'),
-              subtitle: const Text(
-                'Evita sobrescribir la tasa automáticamente al iniciar la app',
               ),
-              value: _isManualRate,
-              onChanged: (v) => setState(() => _isManualRate = v),
             ),
+            const SizedBox(height: 14),
 
-            const Divider(height: 24),
-            const _SectionHeader('Precios base del catálogo'),
-            TextFormField(
-              controller: _base20LUsdCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (v) =>
-                  _validatePositiveDouble(v, 'el precio base 20 L'),
-              decoration: const InputDecoration(
-                labelText: 'Recarga 20 L (Precio Base en USD)',
-                helperText: '15L = 75%, 10L = 50%, 5L = 25% automáticamente',
-                prefixText: '\$ ',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _bottle1LBsCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (v) => _validateNonNegativeDouble(v, 'Botella 1 L'),
-              decoration: const InputDecoration(
-                labelText: 'Botella 1 L (Tarifa plana en Bs.)',
-                suffixText: 'Bs.',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _jugWithRefillCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (v) =>
-                  _validateNonNegativeDouble(v, 'Envase + Recarga'),
-              decoration: const InputDecoration(
-                labelText: 'Envase 20 L + Recarga (Bs.)',
-                suffixText: 'Bs.',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _jugOnlyCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (v) => _validateNonNegativeDouble(v, 'Solo Envase'),
-              decoration: const InputDecoration(
-                labelText: 'Solo Envase 20 L sin recarga (0 = Por definir)',
-                suffixText: 'Bs.',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-
-            const Divider(height: 24),
-            const _SectionHeader('Redondeo, fiados y efectivo'),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Redondeo superior en Bs.'),
-              subtitle: const Text(
-                'Ej. con múltiplo 5: 37 Bs. → 40 Bs.',
-              ),
-              value: _roundingEnabled,
-              onChanged: (v) => setState(() => _roundingEnabled = v),
-            ),
-            if (_roundingEnabled) ...[
-              TextFormField(
-                controller: _roundingMultCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                validator: _validateRoundingMultiple,
-                decoration: const InputDecoration(
-                  labelText: 'Múltiplo de redondeo (Bs.)',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Cobrar fiados a tasa actual'),
-              subtitle: Text(
-                _debtRatePolicy == DebtRatePolicy.currentRate
-                    ? 'Activo: recalcula los fiados USD usando la tasa vigente.'
-                    : 'Inactivo: cobra el monto histórico exacto en Bs. del día del fiado.',
-              ),
-              value: _debtRatePolicy == DebtRatePolicy.currentRate,
-              onChanged: (useCurrent) => setState(() {
-                _debtRatePolicy = useCurrent
-                    ? DebtRatePolicy.currentRate
-                    : DebtRatePolicy.historical;
-              }),
-            ),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _cashToleranceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (v) => _validateNonNegativeDouble(v, 'la tolerancia'),
-              decoration: const InputDecoration(
-                labelText: 'Tolerancia en efectivo (± Bs.)',
-                helperText: 'Acepta diferencias menores por falta de sencillo',
-                suffixText: 'Bs.',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-
-            const Divider(height: 24),
-            const _SectionHeader('Pago Móvil y QR con recorte automático'),
-            DropdownButtonFormField<String>(
-              key: const Key('dropdown_pago_movil_bank'),
-              initialValue: _selectedBankCode,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Banco',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: [
-                const DropdownMenuItem<String>(
-                  value: '',
-                  child: Text('Sin seleccionar'),
-                ),
-                for (final bank in VenezuelanBanks.all)
-                  DropdownMenuItem<String>(
-                    value: bank.code,
-                    child: Text(
-                      bank.displayLabel,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (value) {
-                setState(() => _selectedBankCode = value ?? '');
-              },
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('field_pago_movil_phone'),
-              controller: _phoneCtrl,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(11),
-              ],
-              validator: VenezuelanBanks.validatePhone,
-              decoration: const InputDecoration(
-                labelText: 'Teléfono Pago Móvil',
-                hintText: 'Ej. 04141234567',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 92,
-                  child: DropdownButtonFormField<PagoMovilDocType>(
-                    key: const Key('dropdown_pago_movil_doc_type'),
-                    initialValue: _selectedDocType,
-                    decoration: const InputDecoration(
-                      labelText: 'Tipo',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: PagoMovilDocType.values
-                        .map(
-                          (doc) => DropdownMenuItem(
-                            value: doc,
-                            child: Text(doc.label),
+            // 1. Tasa de Cambio
+            _SettingsCard(
+              icon: Icons.currency_exchange_rounded,
+              title: 'Tasa de cambio',
+              subtitle: 'BCV automático con respaldo manual offline',
+              child: Column(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _exchangeRateCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
                           ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => _selectedDocType = value);
-                        _formKey.currentState?.validate();
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    key: const Key('field_pago_movil_id_number'),
-                    controller: _idNumberCtrl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(12),
+                          validator: (v) =>
+                              _validatePositiveDouble(v, 'La tasa'),
+                          onChanged: (_) {
+                            if (!_isManualRate) {
+                              setState(() => _isManualRate = true);
+                            }
+                          },
+                          decoration: const InputDecoration(
+                            labelText: 'Bs. por 1 USD',
+                            suffixText: 'Bs.',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        height: 46,
+                        child: FilledButton.tonalIcon(
+                          onPressed: widget.appState.isSyncingRate
+                              ? null
+                              : _refreshRateApi,
+                          icon: const Icon(Icons.sync_rounded, size: 18),
+                          label: const Text('BCV'),
+                        ),
+                      ),
                     ],
-                    validator: (v) => VenezuelanBanks.validateDocumentNumber(
-                      rawNumber: v,
-                      docType: _selectedDocType,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Número de Cédula / RIF',
-                      hintText: 'Solo números',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _isProcessingQr ? null : _pickAndCropQr,
-                    icon: _isProcessingQr
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.qr_code_scanner),
-                    label: Text(
-                      hasQr
-                          ? 'Cambiar imagen QR (Auto-Crop)'
-                          : 'Subir captura QR (Auto-Crop)',
-                    ),
-                  ),
-                ),
-                if (hasQr) ...[
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Eliminar QR',
-                    onPressed: () async {
-                      await widget.appState.removePagoMovilQr();
-                      setState(() {});
-                    },
-                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  const SizedBox(height: 8),
+                  _CleanSwitchRow(
+                    title: 'Mantener tasa manual',
+                    subtitle: 'No sobrescribir con BCV al abrir la app',
+                    value: _isManualRate,
+                    onChanged: (v) => setState(() => _isManualRate = v),
                   ),
                 ],
-              ],
-            ),
-            if (hasQr) ...[
-              const SizedBox(height: 12),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.black26),
-                  ),
-                  child: Image.file(
-                    File(qrPath),
-                    width: 160,
-                    height: 160,
-                    fit: BoxFit.contain,
-                  ),
-                ),
               ),
-            ],
-            const SizedBox(height: 24),
-            SizedBox(
+            ),
+            const SizedBox(height: 14),
+
+            // 2. Precios del Catálogo (grilla compacta 2x2)
+            _SettingsCard(
+              icon: Icons.sell_outlined,
+              title: 'Precios del catálogo',
+              subtitle: '15 L (75%), 10 L (50%) y 5 L (25%) se calculan solos',
+              child: Column(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _base20LUsdCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (v) =>
+                              _validatePositiveDouble(v, 'Recarga 20 L'),
+                          decoration: const InputDecoration(
+                            labelText: 'Recarga 20 L',
+                            prefixText: '\$ ',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _bottle1LBsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (v) =>
+                              _validateNonNegativeDouble(v, 'Botella 1 L'),
+                          decoration: const InputDecoration(
+                            labelText: 'Botella 1 L',
+                            suffixText: 'Bs.',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _jugWithRefillCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (v) => _validateNonNegativeDouble(
+                            v,
+                            'Envase + Recarga',
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Envase + 20 L',
+                            suffixText: 'Bs.',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _jugOnlyCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (v) =>
+                              _validateNonNegativeDouble(v, 'Solo Envase'),
+                          decoration: const InputDecoration(
+                            labelText: 'Solo Envase',
+                            hintText: '0 = Por definir',
+                            suffixText: 'Bs.',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 3. Reglas de Cobro
+            _SettingsCard(
+              icon: Icons.tune_rounded,
+              title: 'Reglas de cobro',
+              subtitle: 'Redondeo, política de fiados y sencillo en efectivo',
+              child: Column(
+                children: [
+                  _CleanSwitchRow(
+                    title: 'Redondeo superior en Bs.',
+                    subtitle: 'Ej. múltiplo 5: 37 Bs. → 40 Bs.',
+                    value: _roundingEnabled,
+                    onChanged: (v) => setState(() => _roundingEnabled = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_roundingEnabled) ...[
+                        Expanded(
+                          child: TextFormField(
+                            controller: _roundingMultCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            validator: _validateRoundingMultiple,
+                            decoration: const InputDecoration(
+                              labelText: 'Múltiplo',
+                              suffixText: 'Bs.',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: TextFormField(
+                          controller: _cashToleranceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (v) =>
+                              _validateNonNegativeDouble(v, 'Tolerancia'),
+                          decoration: const InputDecoration(
+                            labelText: 'Tolerancia efectivo (±)',
+                            suffixText: 'Bs.',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Divider(),
+                  ),
+                  _CleanSwitchRow(
+                    title: 'Fiados a tasa actual',
+                    subtitle: _debtRatePolicy == DebtRatePolicy.currentRate
+                        ? 'Recalcula recargas fiadas con la tasa vigente'
+                        : 'Cobra el monto histórico en Bs. del día del fiado',
+                    value: _debtRatePolicy == DebtRatePolicy.currentRate,
+                    onChanged: (useCurrent) => setState(() {
+                      _debtRatePolicy = useCurrent
+                          ? DebtRatePolicy.currentRate
+                          : DebtRatePolicy.historical;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 4. Pago Móvil y QR
+            _SettingsCard(
+              icon: Icons.qr_code_2_rounded,
+              title: 'Pago Móvil y QR',
+              subtitle: 'Se muestran en mostrador y recordatorios de WhatsApp',
+              child: Column(
+                children: [
+                  DropdownButtonFormField<String>(
+                    key: const Key('dropdown_pago_movil_bank'),
+                    initialValue: _selectedBankCode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Banco'),
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: '',
+                        child: Text('Sin seleccionar'),
+                      ),
+                      for (final bank in VenezuelanBanks.all)
+                        DropdownMenuItem<String>(
+                          value: bank.code,
+                          child: Text(
+                            bank.displayLabel,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      setState(() => _selectedBankCode = value ?? '');
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const Key('field_pago_movil_phone'),
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(11),
+                    ],
+                    validator: VenezuelanBanks.validatePhone,
+                    decoration: const InputDecoration(
+                      labelText: 'Teléfono',
+                      hintText: '04141234567',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 88,
+                        child: DropdownButtonFormField<PagoMovilDocType>(
+                          key: const Key('dropdown_pago_movil_doc_type'),
+                          initialValue: _selectedDocType,
+                          decoration: const InputDecoration(labelText: 'Tipo'),
+                          items: PagoMovilDocType.values
+                              .map(
+                                (doc) => DropdownMenuItem(
+                                  value: doc,
+                                  child: Text(doc.label),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _selectedDocType = value);
+                              _formKey.currentState?.validate();
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          key: const Key('field_pago_movil_id_number'),
+                          controller: _idNumberCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(12),
+                          ],
+                          validator: (v) =>
+                              VenezuelanBanks.validateDocumentNumber(
+                                rawNumber: v,
+                                docType: _selectedDocType,
+                              ),
+                          decoration: const InputDecoration(
+                            labelText: 'Número de documento',
+                            hintText: 'Solo números',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isProcessingQr ? null : _pickAndCropQr,
+                          icon: _isProcessingQr
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.qr_code_scanner_rounded),
+                          label: Text(
+                            hasQr
+                                ? 'Cambiar QR (Auto-Crop)'
+                                : 'Subir captura QR',
+                          ),
+                        ),
+                      ),
+                      if (hasQr) ...[
+                        const SizedBox(width: 8),
+                        IconButton.outlined(
+                          tooltip: 'Eliminar QR',
+                          onPressed: () async {
+                            await widget.appState.removePagoMovilQr();
+                            setState(() {});
+                          },
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            color: tokens.danger,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (hasQr) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: tokens.border),
+                      ),
+                      child: Image.file(
+                        File(qrPath),
+                        width: 148,
+                        height: 148,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: tokens.card,
+          border: Border(top: BorderSide(color: tokens.border)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: SizedBox(
               width: double.infinity,
               height: 48,
-              child: FilledButton(
-                key: const Key('btn_save_settings_bottom'),
+              child: FilledButton.icon(
+                key: const Key('btn_save_settings'),
                 onPressed: _saveAll,
-                child: const Text(
-                  'Guardar Configuración',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
+                icon: const Icon(Icons.check_rounded, size: 20),
+                label: const Text('Guardar cambios'),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: tokens.refillTint,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, size: 19, color: tokens.primary),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: tokens.ink,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: TextStyle(fontSize: 12, color: tokens.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            child,
           ],
         ),
       ),
@@ -553,21 +724,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title);
+class _CleanSwitchRow extends StatelessWidget {
+  const _CleanSwitchRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
   final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w800,
-          color: const Color(0xFF01579B),
+    final tokens = H2oColors.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.ink,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 12, color: tokens.muted),
+              ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(width: 8),
+        Switch(value: value, onChanged: onChanged),
+      ],
     );
   }
 }

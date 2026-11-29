@@ -30,7 +30,7 @@ class ExchangeRateService {
     try {
       final response = await _client
           .get(_dolarApiOficialUri)
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 4));
       if (response.statusCode != 200) return null;
 
       final decoded = jsonDecode(response.body);

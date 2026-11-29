@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/app_theme.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/product.dart';
@@ -93,21 +94,33 @@ class _PosScreenState extends State<PosScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = widget.appState.settings;
+    final tokens = H2oColors.of(context);
     final products = ProductType.values;
 
     return Column(
       children: [
-        // Barra discreta de acceso rápido a Pago Móvil y resumen de tasa
+        // Cabecera compacta con acceso rápido a Pago Móvil
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'Toca un producto para agregar',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Catálogo rápido',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: tokens.ink,
+                      ),
+                    ),
+                    Text(
+                      'Toca para sumar a la orden',
+                      style: TextStyle(fontSize: 12, color: tokens.muted),
+                    ),
+                  ],
                 ),
               ),
               OutlinedButton.icon(
@@ -117,13 +130,18 @@ class _PosScreenState extends State<PosScreen> {
                   settings: settings,
                   amountBs: _cartTotalBs,
                 ),
-                icon: const Icon(Icons.qr_code_2, size: 18),
+                icon: Icon(
+                  Icons.qr_code_2_rounded,
+                  size: 18,
+                  color: tokens.primary,
+                ),
                 label: const Text('Pago Móvil'),
                 style: OutlinedButton.styleFrom(
+                  backgroundColor: tokens.card,
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
-                    vertical: 6,
+                    vertical: 8,
                   ),
                 ),
               ),
@@ -131,15 +149,15 @@ class _PosScreenState extends State<PosScreen> {
           ),
         ),
 
-        // Cuadrícula táctil grande de productos
+        // Cuadrícula táctil limpia de productos
         Expanded(
           child: GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.28,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 1.22,
             ),
             itemCount: products.length,
             itemBuilder: (context, index) {
@@ -168,30 +186,25 @@ class _PosScreenState extends State<PosScreen> {
 
         // Barra inferior del carrito mixto (al alcance del pulgar)
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            border: Border(
-              top: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
-              ),
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black12,
-                blurRadius: 8,
-                offset: Offset(0, -2),
-              ),
-            ],
+            color: tokens.card,
+            border: Border(top: BorderSide(color: tokens.border)),
           ),
           child: Row(
             children: [
-              if (_cart.isNotEmpty)
-                IconButton(
+              if (_cart.isNotEmpty) ...[
+                IconButton.outlined(
                   tooltip: 'Vaciar carrito',
                   onPressed: _clearCart,
-                  icon: const Icon(Icons.delete_outline),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 20,
+                    color: tokens.muted,
+                  ),
                 ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,31 +213,33 @@ class _PosScreenState extends State<PosScreen> {
                     Text(
                       _totalUnits == 0
                           ? 'Carrito vacío'
-                          : '$_totalUnits ${_totalUnits == 1 ? 'unidad' : 'unidades'} en orden',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          : '$_totalUnits ${_totalUnits == 1 ? 'unidad' : 'unidades'}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.muted,
                       ),
                     ),
                     Text(
                       PricingService.formatBs(_cartTotalBs),
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      style: TextStyle(
+                        fontSize: 22,
                         fontWeight: FontWeight.w900,
-                        color: const Color(0xFF01579B),
+                        letterSpacing: -0.4,
+                        color: _cart.isEmpty ? tokens.muted : tokens.ink,
                       ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 12),
               SizedBox(
                 height: 48,
                 child: FilledButton.icon(
                   key: const Key('btn_checkout'),
                   onPressed: _cart.isEmpty ? null : _openCheckout,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text(
-                    'Cobrar',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
+                  icon: const Icon(Icons.check_rounded, size: 20),
+                  label: const Text('Cobrar'),
                 ),
               ),
             ],
@@ -254,26 +269,31 @@ class _ProductTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     final selected = quantity > 0;
-    final primary = const Color(0xFF0277BD);
+    final isRefill = product.isRefill;
+    final accentColor = isRefill ? tokens.primary : tokens.muted;
+    final chipBg = isRefill ? tokens.refillTint : tokens.neutralTint;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Material(
-      color: selected
-          ? primary.withValues(alpha: 0.11)
-          : Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(14),
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(12),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            color: selected
+                ? (isRefill ? tokens.refillTint : tokens.neutralTint)
+                : tokens.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
             border: Border.all(
-              color: selected
-                  ? primary
-                  : Theme.of(context).colorScheme.outlineVariant,
-              width: selected ? 2 : 1,
+              color: selected ? tokens.primary : tokens.border,
+              width: selected ? 1.8 : 1,
             ),
           ),
           child: Column(
@@ -283,36 +303,58 @@ class _ProductTile extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: chipBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      isRefill
+                          ? Icons.water_drop_outlined
+                          : Icons.inventory_2_outlined,
+                      size: 16,
+                      color: accentColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       product.displayName,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        height: 1.2,
+                        color: tokens.ink,
                       ),
                     ),
                   ),
-                  if (selected)
+                  if (selected) ...[
+                    const SizedBox(width: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
+                        horizontal: 7,
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: primary,
-                        borderRadius: BorderRadius.circular(12),
+                        color: tokens.primary,
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         '$quantity',
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFF062033)
+                              : Colors.white,
                           fontWeight: FontWeight.w900,
-                          fontSize: 13,
+                          fontSize: 12,
                         ),
                       ),
                     ),
+                  ],
                 ],
               ),
               Row(
@@ -325,20 +367,22 @@ class _ProductTile extends StatelessWidget {
                       children: [
                         Text(
                           priceLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: 16,
                             fontWeight: FontWeight.w900,
-                            color: primary,
+                            letterSpacing: -0.2,
+                            color: isRefill ? tokens.primary : tokens.ink,
                           ),
                         ),
                         Text(
                           subLabel,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.muted,
+                          ),
                         ),
                       ],
                     ),
@@ -348,13 +392,18 @@ class _ProductTile extends StatelessWidget {
                       onTap: onDecrement,
                       borderRadius: BorderRadius.circular(16),
                       child: Container(
-                        padding: const EdgeInsets.all(4),
+                        width: 28,
+                        height: 28,
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: tokens.card,
                           shape: BoxShape.circle,
-                          border: Border.all(color: primary),
+                          border: Border.all(color: tokens.primary),
                         ),
-                        child: Icon(Icons.remove, size: 16, color: primary),
+                        child: Icon(
+                          Icons.remove_rounded,
+                          size: 16,
+                          color: tokens.primary,
+                        ),
                       ),
                     ),
                 ],
@@ -400,6 +449,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   final TextEditingController _usdReceivedController = TextEditingController();
   bool _customCashEdited = false;
   bool _isSaving = false;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -468,6 +518,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   void _onCustomerSelected(Customer? customer) {
     setState(() {
+      _errorMessage = null;
       _selectedCustomer = customer;
       _selectedDebtIds.clear();
       if (customer != null) {
@@ -532,14 +583,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   Future<void> _confirmSale() async {
     if (_isSaving) return;
+    setState(() => _errorMessage = null);
 
     if (_requiresCustomer && _selectedCustomer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
+      setState(
+        () => _errorMessage =
             'Selecciona o crea un cliente para registrar fiados, custodia o deudas anexadas.',
-          ),
-        ),
       );
       return;
     }
@@ -585,13 +634,10 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
             ? widget.appState.settings.cashToleranceBs
             : 0.5;
         if (diff > maxDiff + 1e-6) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
+          setState(
+            () => _errorMessage =
                 'La suma de pagos (${PricingService.formatBs(coveredBs)}) '
                 'no cuadra con el total (${PricingService.formatBs(totalDueBs)}).',
-              ),
-            ),
           );
           return;
         }
@@ -602,9 +648,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
             ) ??
             0.0;
         if (usdVal <= 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Ingresa un monto válido en USD.')),
-          );
+          setState(() => _errorMessage = 'Ingresa un monto válido en USD.');
           return;
         }
         payments.add(
@@ -629,13 +673,10 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
           receivedBs: receivedBs,
           settings: widget.appState.settings,
         )) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
+          setState(
+            () => _errorMessage =
                 'El monto recibido en efectivo excede la tolerancia configurada '
                 '(±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.).',
-              ),
-            ),
           );
           return;
         }
@@ -750,9 +791,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFF3E0),
+                          color: H2oColors.of(ctx).warningBg,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFEF6C00)),
+                          border: Border.all(
+                            color: H2oColors.of(ctx).warningBorder,
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -872,7 +915,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          onChanged: (_) => _customCashEdited = true,
+                          onChanged: (_) {
+                            _customCashEdited = true;
+                            if (_errorMessage != null) {
+                              setState(() => _errorMessage = null);
+                            }
+                          },
                           decoration: InputDecoration(
                             labelText:
                                 'Efectivo real recibido (tolerancia ±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
@@ -1108,38 +1156,88 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               Container(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                 decoration: BoxDecoration(
-                  color: Theme.of(ctx).colorScheme.surface,
+                  color: H2oColors.of(ctx).card,
                   border: Border(
-                    top: BorderSide(
-                      color: Theme.of(ctx).colorScheme.outlineVariant,
-                    ),
+                    top: BorderSide(color: H2oColors.of(ctx).border),
                   ),
                 ),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: FilledButton(
-                    key: const Key('btn_confirm_sale'),
-                    onPressed: _isSaving ? null : _confirmSale,
-                    child: _isSaving
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_errorMessage != null) ...[
+                      Container(
+                        key: const Key('checkout_error_banner'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: H2oColors.of(
+                            ctx,
+                          ).danger.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: H2oColors.of(ctx).danger),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 20,
+                              color: H2oColors.of(ctx).danger,
                             ),
-                          )
-                        : Text(
-                            totalDueBs > 0
-                                ? 'Confirmar Venta · ${PricingService.formatBs(totalDueBs)}'
-                                : 'Guardar Registro (Sin cobro inmediato)',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _errorMessage!,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: H2oColors.of(ctx).ink,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 50),
+                        child: FilledButton(
+                          key: const Key('btn_confirm_sale'),
+                          onPressed: _isSaving ? null : _confirmSale,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
                             ),
                           ),
-                  ),
+                          child: _isSaving
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Text(
+                                  totalDueBs > 0
+                                      ? 'Confirmar Venta · ${PricingService.formatBs(totalDueBs)}'
+                                      : 'Guardar Registro (Sin cobro inmediato)',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
