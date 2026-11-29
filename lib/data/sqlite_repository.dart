@@ -11,7 +11,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 4;
 
   Database? _db;
 
@@ -150,6 +150,53 @@ class SqliteAppRepository implements AppRepository {
           await db.execute(
             "ALTER TABLE settings ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'",
           );
+        }
+        if (oldVersion < 4) {
+          // Recrea la tabla settings para eliminar las columnas NOT NULL obsoletas
+          // de v1 (pago_movil_bank, pago_movil_id) que bloqueaban saveSettings().
+          await db.execute('''
+            CREATE TABLE settings_v4 (
+              id TEXT PRIMARY KEY,
+              base_refill_20l_usd REAL NOT NULL,
+              bottle_1l_bs REAL NOT NULL,
+              jug_with_refill_20l_bs REAL NOT NULL,
+              jug_only_20l_bs REAL NOT NULL,
+              exchange_rate_bs REAL NOT NULL,
+              is_manual_rate_override INTEGER NOT NULL,
+              rate_updated_at TEXT,
+              rounding_enabled INTEGER NOT NULL,
+              rounding_multiple INTEGER NOT NULL,
+              debt_rate_policy TEXT NOT NULL,
+              cash_tolerance_bs REAL NOT NULL,
+              pago_movil_bank_code TEXT NOT NULL,
+              pago_movil_phone TEXT NOT NULL,
+              pago_movil_doc_type TEXT NOT NULL,
+              pago_movil_id_number TEXT NOT NULL,
+              pago_movil_qr_path TEXT,
+              theme_mode TEXT NOT NULL DEFAULT 'system',
+              updated_at TEXT NOT NULL
+            )
+          ''');
+          await db.execute('''
+            INSERT INTO settings_v4 (
+              id, base_refill_20l_usd, bottle_1l_bs, jug_with_refill_20l_bs,
+              jug_only_20l_bs, exchange_rate_bs, is_manual_rate_override,
+              rate_updated_at, rounding_enabled, rounding_multiple,
+              debt_rate_policy, cash_tolerance_bs, pago_movil_bank_code,
+              pago_movil_phone, pago_movil_doc_type, pago_movil_id_number,
+              pago_movil_qr_path, theme_mode, updated_at
+            )
+            SELECT
+              id, base_refill_20l_usd, bottle_1l_bs, jug_with_refill_20l_bs,
+              jug_only_20l_bs, exchange_rate_bs, is_manual_rate_override,
+              rate_updated_at, rounding_enabled, rounding_multiple,
+              debt_rate_policy, cash_tolerance_bs, pago_movil_bank_code,
+              pago_movil_phone, pago_movil_doc_type, pago_movil_id_number,
+              pago_movil_qr_path, theme_mode, updated_at
+            FROM settings
+          ''');
+          await db.execute('DROP TABLE settings');
+          await db.execute('ALTER TABLE settings_v4 RENAME TO settings');
         }
       },
     );

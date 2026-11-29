@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -84,6 +86,16 @@ class AppState extends ChangeNotifier {
   bool _isLoading = true;
   bool _isSyncingRate = false;
   String? _rateStatusNote;
+  Timer? _tankSaveDebounce;
+  final ValueNotifier<AppThemePreference> themePreferenceNotifier =
+      ValueNotifier<AppThemePreference>(AppThemePreference.system);
+
+  @override
+  void dispose() {
+    _tankSaveDebounce?.cancel();
+    themePreferenceNotifier.dispose();
+    super.dispose();
+  }
 
   AppSettings get settings => _settings;
   TankLevels get tankLevels => _tankLevels;
@@ -126,6 +138,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _reloadAll() async {
     _settings = await _repository.getSettings();
+    themePreferenceNotifier.value = _settings.themePreference;
     _tankLevels = await _repository.getTankLevels();
     _customers = await _repository.getCustomers();
     _orders = await _repository.getOrders();
@@ -184,8 +197,9 @@ class AppState extends ChangeNotifier {
       themePreference: preference,
       updatedAt: DateTime.now(),
     );
-    await _repository.saveSettings(_settings);
+    themePreferenceNotifier.value = preference;
     notifyListeners();
+    await _repository.saveSettings(_settings);
   }
 
   Future<void> setManualExchangeRate(double rateBs) async {
@@ -198,14 +212,15 @@ class AppState extends ChangeNotifier {
       updatedAt: now,
     );
     _rateStatusNote = 'Tasa manual activa';
-    await _repository.saveSettings(_settings);
     notifyListeners();
+    await _repository.saveSettings(_settings);
   }
 
   Future<void> updateSettings(AppSettings updated) async {
     _settings = updated.copyWith(updatedAt: DateTime.now());
-    await _repository.saveSettings(_settings);
+    themePreferenceNotifier.value = _settings.themePreference;
     notifyListeners();
+    await _repository.saveSettings(_settings);
   }
 
   Future<QrCropResult> updatePagoMovilQrFromGallery() async {
@@ -245,7 +260,10 @@ class AppState extends ChangeNotifier {
       updatedAt: DateTime.now(),
     );
     notifyListeners();
-    await _repository.saveTankLevels(_tankLevels);
+    _tankSaveDebounce?.cancel();
+    _tankSaveDebounce = Timer(const Duration(milliseconds: 220), () {
+      _repository.saveTankLevels(_tankLevels);
+    });
   }
 
   // --- Clientes ---

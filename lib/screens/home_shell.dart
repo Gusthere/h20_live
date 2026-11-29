@@ -95,15 +95,15 @@ class _HomeShellState extends State<HomeShell> {
             widget.appState.allPendingDebtItems.length +
             widget.appState.allPendingDeliveryItems.length;
 
-        final screens = [
-          DashboardScreen(
+        final activeScreen = switch (_selectedIndex) {
+          0 => DashboardScreen(
             appState: widget.appState,
             onGoToPos: () => setState(() => _selectedIndex = 1),
           ),
-          PosScreen(appState: widget.appState),
-          PendingScreen(appState: widget.appState),
-          ReportsScreen(appState: widget.appState),
-        ];
+          1 => PosScreen(appState: widget.appState),
+          2 => PendingScreen(appState: widget.appState),
+          _ => ReportsScreen(appState: widget.appState),
+        };
 
         final titles = ['Inicio', 'Mostrador', 'Pendientes', 'Reportes'];
         final tokens = H2oColors.of(context);
@@ -179,7 +179,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ],
           ),
-          body: IndexedStack(index: _selectedIndex, children: screens),
+          body: activeScreen,
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedIndex,
             onDestinationSelected: (idx) =>

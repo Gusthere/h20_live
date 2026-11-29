@@ -54,7 +54,8 @@ extension ProductTypeX on ProductType {
       this == ProductType.refill20L ||
       this == ProductType.refill15L ||
       this == ProductType.refill10L ||
-      this == ProductType.refill5L;
+      this == ProductType.refill5L ||
+      this == ProductType.bottle1L;
 
   static ProductType fromCode(String code) {
     return ProductType.values.firstWhere(

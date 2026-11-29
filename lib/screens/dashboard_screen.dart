@@ -108,7 +108,7 @@ class DashboardScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        'Desliza el nivel',
+                        'Toca o usa +/-',
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -126,6 +126,15 @@ class DashboardScreen extends StatelessWidget {
                           subtitle: 'Agua cruda (calle)',
                           percent: tanks.rawWaterPercent,
                           baseWaterColor: const Color(0xFF5C8D89),
+                          enableDirectDrag: false,
+                          onTapTank: () => _showTankAdjustModal(
+                            context,
+                            title: 'Tanque 1 · Agua cruda',
+                            initialPercent: tanks.rawWaterPercent,
+                            waterColor: const Color(0xFF5C8D89),
+                            onChanged: (v) =>
+                                appState.updateTankLevels(rawPercent: v),
+                          ),
                           onChanged: (v) =>
                               appState.updateTankLevels(rawPercent: v),
                         ),
@@ -138,6 +147,15 @@ class DashboardScreen extends StatelessWidget {
                           subtitle: 'Agua filtrada',
                           percent: tanks.filteredWaterPercent,
                           baseWaterColor: const Color(0xFF0288D1),
+                          enableDirectDrag: false,
+                          onTapTank: () => _showTankAdjustModal(
+                            context,
+                            title: 'Tanque 2 · Agua filtrada',
+                            initialPercent: tanks.filteredWaterPercent,
+                            waterColor: const Color(0xFF0288D1),
+                            onChanged: (v) =>
+                                appState.updateTankLevels(filteredPercent: v),
+                          ),
                           onChanged: (v) =>
                               appState.updateTankLevels(filteredPercent: v),
                         ),
@@ -197,6 +215,67 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _showTankAdjustModal(
+    BuildContext context, {
+    required String title,
+    required int initialPercent,
+    required Color waterColor,
+    required ValueChanged<int> onChanged,
+  }) {
+    var current = initialPercent;
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                CylindricalTankWidget(
+                  title: '',
+                  subtitle: 'Arrastra el nivel verticalmente',
+                  percent: current,
+                  baseWaterColor: waterColor,
+                  enableDirectDrag: true,
+                  width: 128,
+                  height: 205,
+                  onChanged: (v) {
+                    setModalState(() => current = v);
+                    onChanged(v);
+                  },
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final preset in [0, 25, 50, 75, 100])
+                      ChoiceChip(
+                        label: Text('$preset%'),
+                        selected: current == preset,
+                        onSelected: (_) {
+                          setModalState(() => current = preset);
+                          onChanged(preset);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

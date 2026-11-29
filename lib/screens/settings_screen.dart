@@ -236,7 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SettingsCard(
               icon: Icons.palette_outlined,
               title: 'Apariencia',
-              subtitle: 'Elige modo claro, oscuro o según el sistema',
+              subtitle: 'Se aplica y guarda al instante',
               child: SizedBox(
                 width: double.infinity,
                 child: SegmentedButton<AppThemePreference>(

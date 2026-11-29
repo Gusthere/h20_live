@@ -14,6 +14,8 @@ class CylindricalTankWidget extends StatelessWidget {
     required this.percent,
     required this.baseWaterColor,
     this.onChanged,
+    this.onTapTank,
+    this.enableDirectDrag = true,
     this.height = 190,
     this.width = 110,
     this.compact = false,
@@ -24,6 +26,8 @@ class CylindricalTankWidget extends StatelessWidget {
   final int percent;
   final Color baseWaterColor;
   final ValueChanged<int>? onChanged;
+  final VoidCallback? onTapTank;
+  final bool enableDirectDrag;
   final double height;
   final double width;
   final bool compact;
@@ -118,7 +122,7 @@ class CylindricalTankWidget extends StatelessWidget {
       ),
     );
 
-    if (interactive) {
+    if (interactive && enableDirectDrag) {
       tankDrawing = GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (details) => _handleLocalY(details.localPosition.dy, height),
@@ -126,6 +130,12 @@ class CylindricalTankWidget extends StatelessWidget {
             _handleLocalY(details.localPosition.dy, height),
         onVerticalDragUpdate: (details) =>
             _handleLocalY(details.localPosition.dy, height),
+        child: tankDrawing,
+      );
+    } else if (onTapTank != null) {
+      tankDrawing = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTapTank,
         child: tankDrawing,
       );
     }
@@ -163,7 +173,7 @@ class CylindricalTankWidget extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                'Arrastra',
+                enableDirectDrag ? 'Arrastra' : 'Toca',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
