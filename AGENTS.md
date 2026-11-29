@@ -14,7 +14,7 @@ sincronización en la nube (Fase 2).
   - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank_levels.dart`, `venezuelan_banks.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`.
   - `services/`: `pricing_service.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`.
-  - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`.
+  - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`, `h2o_logo_icon.dart`.
   - `screens/`: `home_shell.dart`, `dashboard_screen.dart`, `pos_screen.dart`, `pending_screen.dart`, `reports_screen.dart`, `settings_screen.dart`.
 - Procesamiento 100% local en dispositivo para QR (`google_mlkit_barcode_scanning` + `image`)
   y compresión/purga de fotografías de custodia (`image_picker` + `path_provider`).

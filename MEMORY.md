@@ -12,7 +12,7 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - `google_mlkit_barcode_scanning` + `image` para auto-crop QR con margen (quiet zone 12%): cumple el procesamiento 100% local sin servicios externos.
 - Se usa `package:material_ui/material_ui.dart` acorde a la plantilla Flutter 3.50 / Dart 3.14 del proyecto.
 - Pago Móvil en BD (SQLite v4): banco por código SUDEBAN de 4 dígitos (`pago_movil_bank_code`, mostrado `(0134) - Banesco`), documento en `pago_movil_doc_type` (`V/E/J/G/P`) + `pago_movil_id_number` y `theme_mode`; v4 recreó `settings` para eliminar columnas `NOT NULL` obsoletas de v1.
-- Sistema visual en `app_theme.dart`: tokens `H2oColors` claro/oscuro con `ValueListenableBuilder` solo para tema (evita reconstruir todo `MaterialApp`); `HomeShell` solo renderiza la pestaña activa; tanques del Dashboard ajustables con `+/-` o modal al tocar (sin choque con scroll); `Botella 1 L` también marcada como recarga (`isRefill`).
+- Sistema visual en `app_theme.dart`: tokens `H2oColors` claro/oscuro con `ValueListenableBuilder` solo para tema (evita reconstruir todo `MaterialApp`); `HomeShell` solo renderiza la pestaña activa; tanques del Dashboard ajustables con `+/-` o modal al tocar (`isScrollControlled: true`, `enableDrag: false`); `Botella 1 L` marcada como recarga (`isRefill`); ícono oficial en `mipmap-*/ic_launcher.png` y vector adaptable `H2oLogoIcon` (`gota limpia.svg`).
 
 ## Aprendizajes y errores a evitar
 - El SDK de Flutter está en `/home/gustavoh/.cache/flutter_sdk/bin/flutter`; las dependencias y tests requieren acceso a `~/.pub-cache`.

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
+import '../widgets/h2o_logo_icon.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
 import 'pos_screen.dart';
@@ -113,12 +114,8 @@ class _HomeShellState extends State<HomeShell> {
             title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.water_drop_rounded,
-                  size: 20,
-                  color: tokens.primary,
-                ),
-                const SizedBox(width: 8),
+                H2oLogoIcon(size: 24, color: tokens.primary),
+                const SizedBox(width: 9),
                 Flexible(
                   child: Text(
                     titles[_selectedIndex],

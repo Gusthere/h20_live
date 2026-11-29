@@ -229,48 +229,55 @@ class DashboardScreen extends StatelessWidget {
     var current = initialPercent;
     return showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      isScrollControlled: true,
+      enableDrag: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                Row(
+                  children: [
+                    const SizedBox(width: 40),
+                    Expanded(
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Cerrar',
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 4),
                 CylindricalTankWidget(
                   title: '',
                   subtitle: 'Arrastra el nivel verticalmente',
                   percent: current,
                   baseWaterColor: waterColor,
                   enableDirectDrag: true,
-                  width: 128,
-                  height: 205,
+                  width: 124,
+                  height: 185,
                   onChanged: (v) {
                     setModalState(() => current = v);
                     onChanged(v);
                   },
                 ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final preset in [0, 25, 50, 75, 100])
-                      ChoiceChip(
-                        label: Text('$preset%'),
-                        selected: current == preset,
-                        onSelected: (_) {
-                          setModalState(() => current = preset);
-                          onChanged(preset);
-                        },
-                      ),
-                  ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Listo'),
+                  ),
                 ),
               ],
             ),

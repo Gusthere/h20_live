@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_theme.dart';
 import '../models/app_settings.dart';
 import '../services/pricing_service.dart';
 
@@ -18,6 +19,7 @@ Future<void> showPagoMovilModal(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) {
+      final tokens = H2oColors.of(ctx);
       final hasQr =
           settings.pagoMovilQrPath != null &&
           settings.pagoMovilQrPath!.isNotEmpty &&
@@ -43,13 +45,18 @@ Future<void> showPagoMovilModal(
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.qr_code_2, size: 28, color: Color(0xFF0277BD)),
+                    Icon(
+                      Icons.qr_code_2_rounded,
+                      size: 28,
+                      color: tokens.primary,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'Datos de Pago Móvil',
                         style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w800,
+                          color: tokens.ink,
                         ),
                       ),
                     ),
@@ -69,7 +76,7 @@ Future<void> showPagoMovilModal(
                             );
                           }
                         },
-                        icon: const Icon(Icons.copy_rounded),
+                        icon: Icon(Icons.copy_rounded, color: tokens.ink),
                       ),
                   ],
                 ),
@@ -82,28 +89,32 @@ Future<void> showPagoMovilModal(
                       horizontal: 16,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE1F5FE),
+                      color: tokens.refillTint,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFF0288D1)),
+                      border: Border.all(
+                        color: tokens.primary.withValues(alpha: 0.65),
+                        width: 1.4,
+                      ),
                     ),
                     child: Column(
                       children: [
-                        const Text(
+                        Text(
                           'MONTO EXACTO A TRANSFERIR',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.8,
-                            color: Color(0xFF01579B),
+                            color: tokens.muted,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           PricingService.formatBs(amountBs),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 30,
                             fontWeight: FontWeight.w900,
-                            color: Color(0xFF01579B),
+                            letterSpacing: -0.5,
+                            color: tokens.primary,
                           ),
                         ),
                       ],
@@ -115,30 +126,25 @@ Future<void> showPagoMovilModal(
                     width: double.infinity,
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                      color: tokens.neutralTint,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Aún no has configurado tus datos bancarios ni tu QR. '
                       'Ve a Configuración (ícono de engranaje) para guardarlos.',
                       textAlign: TextAlign.center,
+                      style: TextStyle(color: tokens.muted),
                     ),
                   )
                 else ...[
                   if (hasQr) ...[
+                    // El QR permanece sobre blanco puro para garantizar escaneo rápido.
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.black87, width: 2),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 10,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
+                        border: Border.all(color: tokens.border, width: 1.5),
                       ),
                       child: Image.file(
                         File(settings.pagoMovilQrPath!),
@@ -189,6 +195,7 @@ class _DataRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -197,17 +204,17 @@ class _DataRow extends StatelessWidget {
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            style: TextStyle(fontSize: 14, color: tokens.muted),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: SelectableText(
               value,
               textAlign: TextAlign.end,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              style: TextStyle(
+                fontSize: 15,
                 fontWeight: FontWeight.w700,
+                color: tokens.ink,
               ),
             ),
           ),

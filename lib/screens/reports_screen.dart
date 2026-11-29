@@ -10,6 +10,7 @@ import '../app/app_theme.dart';
 import '../services/pricing_service.dart';
 import '../services/whatsapp_service.dart';
 import '../widgets/cylindrical_tank.dart';
+import '../widgets/h2o_logo_icon.dart';
 import '../widgets/report_charts.dart';
 
 /// Pantalla de reportes diarios y semanales con exportación gráfica + texto a WhatsApp (§2.6A).
@@ -122,8 +123,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         color: tokens.refillTint,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(
-                        Icons.water_drop_rounded,
+                      child: H2oLogoIcon(
+                        size: 24,
                         color: tokens.primary,
                       ),
                     ),
