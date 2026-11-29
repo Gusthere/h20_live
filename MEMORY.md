@@ -18,7 +18,7 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - En este equipo (7.6 GiB RAM), `android/gradle.properties` debe mantenerse acotado (`-Xmx1536m`, `kotlin.daemon.jvmargs=-Xmx768m`, `org.gradle.daemon=false`, `workers.max=2`) para evitar cierres por OOM al compilar para Android.
 - En pantallas móviles angostas (~412 px), colocar los dos `CylindricalTankWidget` dentro de `Expanded` para evitar `RenderFlex overflow`.
 - Dart 3.14 exige `prefer_initializing_formals` incluso para campos privados nombrados (`required this._field`).
-- Existe la skill local `.agents/skills/planificar/SKILL.md` (`/planificar`) para planificar nuevas funciones antes de editar código.
+- Skills locales instaladas en `.agents/skills/`: `/planificar` (planificación previa) y `/ui-ux-pro-max` (sistema de diseño UI/UX con soporte Flutter; no se empaqueta en el APK).
 
 ## Próximos pasos
 - Probar en teléfono Android real: cámara de custodia, auto-crop QR con capturas reales de bancos venezolanos y lanzamiento de WhatsApp.
