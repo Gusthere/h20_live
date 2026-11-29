@@ -23,13 +23,14 @@ Future<void> showPagoMovilModal(
           settings.pagoMovilQrPath!.isNotEmpty &&
           File(settings.pagoMovilQrPath!).existsSync();
 
+      final bankDisplay = settings.pagoMovilBankDisplay;
+      final idDisplay = settings.pagoMovilIdDisplay;
+
       final copyPayload = [
-        if (settings.pagoMovilBank.trim().isNotEmpty)
-          'Banco: ${settings.pagoMovilBank.trim()}',
+        if (bankDisplay.isNotEmpty) 'Banco: $bankDisplay',
         if (settings.pagoMovilPhone.trim().isNotEmpty)
           'Teléfono: ${settings.pagoMovilPhone.trim()}',
-        if (settings.pagoMovilId.trim().isNotEmpty)
-          'Cédula/RIF: ${settings.pagoMovilId.trim()}',
+        if (idDisplay.isNotEmpty) 'Cédula/RIF: $idDisplay',
         if (amountBs > 0) 'Monto: ${PricingService.formatBs(amountBs)}',
       ].join('\n');
 
@@ -150,9 +151,7 @@ Future<void> showPagoMovilModal(
                   ],
                   _DataRow(
                     label: 'Banco',
-                    value: settings.pagoMovilBank.trim().isEmpty
-                        ? 'Sin definir'
-                        : settings.pagoMovilBank.trim(),
+                    value: bankDisplay.isEmpty ? 'Sin definir' : bankDisplay,
                   ),
                   _DataRow(
                     label: 'Teléfono',
@@ -162,9 +161,7 @@ Future<void> showPagoMovilModal(
                   ),
                   _DataRow(
                     label: 'Cédula / RIF',
-                    value: settings.pagoMovilId.trim().isEmpty
-                        ? 'Sin definir'
-                        : settings.pagoMovilId.trim(),
+                    value: idDisplay.isEmpty ? 'Sin definir' : idDisplay,
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -196,6 +193,7 @@ class _DataRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
@@ -203,10 +201,14 @@ class _DataRow extends StatelessWidget {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-          SelectableText(
-            value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: SelectableText(
+              value,
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

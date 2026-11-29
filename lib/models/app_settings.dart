@@ -1,3 +1,5 @@
+import 'venezuelan_banks.dart';
+
 /// Política para calcular el cobro de fiados pendientes.
 enum DebtRatePolicy {
   /// Cobra exactamente el monto en bolívares registrado el día del fiado.
@@ -37,9 +39,10 @@ class AppSettings {
     this.roundingMultiple = 5,
     this.debtRatePolicy = DebtRatePolicy.currentRate,
     this.cashToleranceBs = 10.0,
-    this.pagoMovilBank = '',
+    this.pagoMovilBankCode = '',
     this.pagoMovilPhone = '',
-    this.pagoMovilId = '',
+    this.pagoMovilDocType = '',
+    this.pagoMovilIdNumber = '',
     this.pagoMovilQrPath,
     this.updatedAt,
   });
@@ -77,20 +80,41 @@ class AppSettings {
   /// Tolerancia permitida en pagos en efectivo Bs. (±10 Bs. por defecto).
   final double cashToleranceBs;
 
-  /// Datos bancarios para modal de Pago Móvil y recordatorios WhatsApp.
-  final String pagoMovilBank;
+  /// Código SUDEBAN de 4 dígitos del banco para Pago Móvil (ej. `0134`).
+  final String pagoMovilBankCode;
+
+  /// Teléfono de Pago Móvil (11 dígitos, ej. `04141234567`).
   final String pagoMovilPhone;
-  final String pagoMovilId;
+
+  /// Tipo de documento (`V`, `E`, `J`, `G`, `P` o vacío si no hay número).
+  final String pagoMovilDocType;
+
+  /// Número de documento (solo dígitos, o vacío si no está definido).
+  final String pagoMovilIdNumber;
 
   /// Ruta local de la imagen QR ya validada y recortada.
   final String? pagoMovilQrPath;
 
   final DateTime? updatedAt;
 
+  /// Nombre formateado del banco para UI y WhatsApp: `(0134) - Banesco`.
+  String get pagoMovilBankDisplay =>
+      VenezuelanBanks.formatCode(pagoMovilBankCode);
+
+  /// Documento formateado para UI y WhatsApp (ej. `V-12345678`, `J-123456789`).
+  String get pagoMovilIdDisplay {
+    final number = pagoMovilIdNumber.trim();
+    if (number.isEmpty) return '';
+    final docType = pagoMovilDocType.trim().isEmpty
+        ? 'V'
+        : pagoMovilDocType.trim().toUpperCase();
+    return '$docType-$number';
+  }
+
   bool get hasPagoMovilConfigured =>
-      pagoMovilBank.trim().isNotEmpty ||
+      pagoMovilBankCode.trim().isNotEmpty ||
       pagoMovilPhone.trim().isNotEmpty ||
-      pagoMovilId.trim().isNotEmpty;
+      pagoMovilIdNumber.trim().isNotEmpty;
 
   AppSettings copyWith({
     double? baseRefill20LUsd,
@@ -104,9 +128,10 @@ class AppSettings {
     int? roundingMultiple,
     DebtRatePolicy? debtRatePolicy,
     double? cashToleranceBs,
-    String? pagoMovilBank,
+    String? pagoMovilBankCode,
     String? pagoMovilPhone,
-    String? pagoMovilId,
+    String? pagoMovilDocType,
+    String? pagoMovilIdNumber,
     String? pagoMovilQrPath,
     bool clearQrPath = false,
     DateTime? updatedAt,
@@ -123,9 +148,10 @@ class AppSettings {
       roundingMultiple: roundingMultiple ?? this.roundingMultiple,
       debtRatePolicy: debtRatePolicy ?? this.debtRatePolicy,
       cashToleranceBs: cashToleranceBs ?? this.cashToleranceBs,
-      pagoMovilBank: pagoMovilBank ?? this.pagoMovilBank,
+      pagoMovilBankCode: pagoMovilBankCode ?? this.pagoMovilBankCode,
       pagoMovilPhone: pagoMovilPhone ?? this.pagoMovilPhone,
-      pagoMovilId: pagoMovilId ?? this.pagoMovilId,
+      pagoMovilDocType: pagoMovilDocType ?? this.pagoMovilDocType,
+      pagoMovilIdNumber: pagoMovilIdNumber ?? this.pagoMovilIdNumber,
       pagoMovilQrPath: clearQrPath
           ? null
           : (pagoMovilQrPath ?? this.pagoMovilQrPath),
@@ -146,9 +172,10 @@ class AppSettings {
     'rounding_multiple': roundingMultiple,
     'debt_rate_policy': debtRatePolicy.code,
     'cash_tolerance_bs': cashToleranceBs,
-    'pago_movil_bank': pagoMovilBank,
+    'pago_movil_bank_code': pagoMovilBankCode,
     'pago_movil_phone': pagoMovilPhone,
-    'pago_movil_id': pagoMovilId,
+    'pago_movil_doc_type': pagoMovilDocType,
+    'pago_movil_id_number': pagoMovilIdNumber,
     'pago_movil_qr_path': pagoMovilQrPath,
     'updated_at': (updatedAt ?? DateTime.now()).toIso8601String(),
   };
@@ -171,9 +198,10 @@ class AppSettings {
         map['debt_rate_policy'] as String?,
       ),
       cashToleranceBs: (map['cash_tolerance_bs'] as num?)?.toDouble() ?? 10.0,
-      pagoMovilBank: (map['pago_movil_bank'] as String?) ?? '',
+      pagoMovilBankCode: (map['pago_movil_bank_code'] as String?) ?? '',
       pagoMovilPhone: (map['pago_movil_phone'] as String?) ?? '',
-      pagoMovilId: (map['pago_movil_id'] as String?) ?? '',
+      pagoMovilDocType: (map['pago_movil_doc_type'] as String?) ?? '',
+      pagoMovilIdNumber: (map['pago_movil_id_number'] as String?) ?? '',
       pagoMovilQrPath: map['pago_movil_qr_path'] as String?,
       updatedAt: map['updated_at'] != null
           ? DateTime.tryParse(map['updated_at'] as String)

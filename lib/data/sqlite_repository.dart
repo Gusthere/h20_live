@@ -11,7 +11,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
 
   Database? _db;
 
@@ -46,9 +46,10 @@ class SqliteAppRepository implements AppRepository {
             rounding_multiple INTEGER NOT NULL,
             debt_rate_policy TEXT NOT NULL,
             cash_tolerance_bs REAL NOT NULL,
-            pago_movil_bank TEXT NOT NULL,
+            pago_movil_bank_code TEXT NOT NULL,
             pago_movil_phone TEXT NOT NULL,
-            pago_movil_id TEXT NOT NULL,
+            pago_movil_doc_type TEXT NOT NULL,
+            pago_movil_id_number TEXT NOT NULL,
             pago_movil_qr_path TEXT,
             updated_at TEXT NOT NULL
           )
@@ -131,6 +132,19 @@ class SqliteAppRepository implements AppRepository {
         await db.execute(
           'CREATE INDEX idx_orders_created ON orders(created_at)',
         );
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            "ALTER TABLE settings ADD COLUMN pago_movil_bank_code TEXT NOT NULL DEFAULT ''",
+          );
+          await db.execute(
+            "ALTER TABLE settings ADD COLUMN pago_movil_doc_type TEXT NOT NULL DEFAULT ''",
+          );
+          await db.execute(
+            "ALTER TABLE settings ADD COLUMN pago_movil_id_number TEXT NOT NULL DEFAULT ''",
+          );
+        }
       },
     );
   }

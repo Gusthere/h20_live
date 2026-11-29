@@ -139,14 +139,14 @@ class WhatsAppService {
       buffer
         ..writeln('')
         ..writeln('📲 *Datos para Pago Móvil:*');
-      if (settings.pagoMovilBank.trim().isNotEmpty) {
-        buffer.writeln('• Banco: ${settings.pagoMovilBank.trim()}');
+      if (settings.pagoMovilBankDisplay.isNotEmpty) {
+        buffer.writeln('• Banco: ${settings.pagoMovilBankDisplay}');
       }
       if (settings.pagoMovilPhone.trim().isNotEmpty) {
         buffer.writeln('• Teléfono: ${settings.pagoMovilPhone.trim()}');
       }
-      if (settings.pagoMovilId.trim().isNotEmpty) {
-        buffer.writeln('• Cédula / RIF: ${settings.pagoMovilId.trim()}');
+      if (settings.pagoMovilIdDisplay.isNotEmpty) {
+        buffer.writeln('• Cédula / RIF: ${settings.pagoMovilIdDisplay}');
       }
     }
 

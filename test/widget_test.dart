@@ -30,9 +30,10 @@ void main() {
       repository: InMemoryAppRepository(
         initialSettings: const AppSettings(
           exchangeRateBs: 60.0,
-          pagoMovilBank: 'BDV 0102',
+          pagoMovilBankCode: '0102',
           pagoMovilPhone: '04120001122',
-          pagoMovilId: 'V-9999999',
+          pagoMovilDocType: 'V',
+          pagoMovilIdNumber: '9999999',
         ),
       ),
       exchangeRateService: ExchangeRateService(),
@@ -64,7 +65,8 @@ void main() {
     await tester.tap(find.byKey(const Key('btn_quick_pago_movil')));
     await tester.pumpAndSettle();
     expect(find.text('Datos de Pago Móvil'), findsOneWidget);
-    expect(find.text('BDV 0102'), findsOneWidget);
+    expect(find.text('(0102) - Banco de Venezuela'), findsOneWidget);
+    expect(find.text('V-9999999'), findsOneWidget);
 
     // Cerrar modal de Pago Móvil
     await tester.tap(find.text('Cerrar'));

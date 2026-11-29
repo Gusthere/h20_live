@@ -38,9 +38,10 @@ void main() {
         repository: InMemoryAppRepository(
           initialSettings: const AppSettings(
             exchangeRateBs: 60.0,
-            pagoMovilBank: 'Banesco 0134',
+            pagoMovilBankCode: '0134',
             pagoMovilPhone: '04141234567',
-            pagoMovilId: 'V-12345678',
+            pagoMovilDocType: 'V',
+            pagoMovilIdNumber: '12345678',
           ),
         ),
         exchangeRateService: ExchangeRateService(),
@@ -197,7 +198,7 @@ void main() {
         settings: state.settings,
         includePagoMovil: true,
       );
-      expect(withPm, contains('Banesco 0134'));
+      expect(withPm, contains('(0134) - Banesco'));
       expect(withPm, contains('04141234567'));
       expect(withPm, contains('V-12345678'));
 
@@ -207,7 +208,7 @@ void main() {
         settings: state.settings,
         includePagoMovil: false,
       );
-      expect(withoutPm, isNot(contains('Banesco 0134')));
+      expect(withoutPm, isNot(contains('(0134) - Banesco')));
     });
   });
 }

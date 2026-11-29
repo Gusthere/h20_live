@@ -11,7 +11,7 @@ sincronización en la nube (Fase 2).
   (`SqliteAppRepository` en producción, `InMemoryAppRepository` en pruebas).
 - Estructura en `lib/`:
   - `app/` (`app.dart`, `app_state.dart`): tema, raíz y estado central.
-  - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank_levels.dart`.
+  - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank_levels.dart`, `venezuelan_banks.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`.
   - `services/`: `pricing_service.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`.
   - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`.
