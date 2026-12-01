@@ -57,6 +57,28 @@ extension ProductTypeX on ProductType {
       this == ProductType.refill5L ||
       this == ProductType.bottle1L;
 
+  /// Litros netos de Agua Filtrada que consume cada unidad despachada.
+  double get netWaterLiters => switch (this) {
+    ProductType.refill20L => 20.0,
+    ProductType.refill15L => 15.0,
+    ProductType.refill10L => 10.0,
+    ProductType.refill5L => 5.0,
+    ProductType.bottle1L => 1.0,
+    ProductType.jugWithRefill20L => 20.0,
+    ProductType.jugOnly20L => 0.0,
+  };
+
+  /// Indica si aplica merma por enjuague de botellón (no aplica a Botella 1 L ni Solo Envase).
+  bool get appliesBottleRinseWaste => switch (this) {
+    ProductType.refill20L => true,
+    ProductType.refill15L => true,
+    ProductType.refill10L => true,
+    ProductType.refill5L => true,
+    ProductType.jugWithRefill20L => true,
+    ProductType.bottle1L => false,
+    ProductType.jugOnly20L => false,
+  };
+
   static ProductType fromCode(String code) {
     return ProductType.values.firstWhere(
       (p) => p.name == code,

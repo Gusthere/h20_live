@@ -8,10 +8,12 @@ import '../models/app_settings.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/product.dart';
+import '../models/tank.dart';
 import '../models/tank_levels.dart';
 import '../services/exchange_rate_service.dart';
 import '../services/media_service.dart';
 import '../services/pricing_service.dart';
+import '../services/tank_inventory_service.dart';
 import '../services/whatsapp_service.dart';
 
 /// Línea borrador en el carrito / checkout antes de guardarse como [OrderItem].
@@ -78,6 +80,21 @@ class AppState extends ChangeNotifier {
 
   AppSettings _settings = AppSettings(updatedAt: DateTime.now());
   TankLevels _tankLevels = TankLevels(updatedAt: DateTime.now());
+  TankEntity _rawTank = TankEntity(
+    id: TankId.rawWater,
+    usableCapacityLiters: 1000.0,
+    currentLiters: 800.0,
+    lowAlertPercent: 10,
+    updatedAt: DateTime.now(),
+  );
+  TankEntity _filteredTank = TankEntity(
+    id: TankId.filteredWater,
+    usableCapacityLiters: 1000.0,
+    currentLiters: 800.0,
+    lowAlertPercent: 10,
+    updatedAt: DateTime.now(),
+  );
+  List<TankLog> _tankLogs = [];
   List<Customer> _customers = [];
   List<SaleOrder> _orders = [];
   List<OrderItem> _items = [];
@@ -99,6 +116,11 @@ class AppState extends ChangeNotifier {
 
   AppSettings get settings => _settings;
   TankLevels get tankLevels => _tankLevels;
+  TankEntity get rawTank => _rawTank;
+  TankEntity get filteredTank => _filteredTank;
+  TankEntity tankById(TankId id) =>
+      id == TankId.rawWater ? _rawTank : _filteredTank;
+  List<TankLog> get tankLogs => List.unmodifiable(_tankLogs);
   List<Customer> get customers => List.unmodifiable(_customers);
   List<SaleOrder> get orders => List.unmodifiable(_orders);
   List<OrderItem> get items => List.unmodifiable(_items);
@@ -144,7 +166,32 @@ class AppState extends ChangeNotifier {
   Future<void> _reloadAll() async {
     _settings = await _repository.getSettings();
     themePreferenceNotifier.value = _settings.themePreference;
-    _tankLevels = await _repository.getTankLevels();
+    final tanks = await _repository.getTanks();
+    for (final t in tanks) {
+      if (t.id == TankId.rawWater) {
+        _rawTank = t;
+      } else if (t.id == TankId.filteredWater) {
+        _filteredTank = t;
+      }
+    }
+    // Sincroniza calibración compartida si solo uno de los dos tanques tenía un punto guardado.
+    final sharedMin = _rawTank.calibRMin ?? _filteredTank.calibRMin;
+    final sharedMax = _rawTank.calibRMax ?? _filteredTank.calibRMax;
+    if (sharedMin != null || sharedMax != null) {
+      _rawTank = _rawTank.copyWith(calibRMin: sharedMin, calibRMax: sharedMax);
+      _filteredTank = _filteredTank.copyWith(
+        calibRMin: sharedMin,
+        calibRMax: sharedMax,
+      );
+    }
+    _tankLevels = TankLevels(
+      rawWaterPercent: _rawTank.fillPercentRounded,
+      filteredWaterPercent: _filteredTank.fillPercentRounded,
+      updatedAt: _rawTank.updatedAt.isAfter(_filteredTank.updatedAt)
+          ? _rawTank.updatedAt
+          : _filteredTank.updatedAt,
+    );
+    _tankLogs = await _repository.getTankLogs(limit: 150);
     _customers = await _repository.getCustomers();
     _orders = await _repository.getOrders();
     _items = await _repository.getOrderItems();
@@ -256,19 +303,296 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --- Tanques Cilíndricos ---
+  // --- Tanques Cilíndricos e Inventario de Agua ---
 
   Future<void> updateTankLevels({int? rawPercent, int? filteredPercent}) async {
-    _tankLevels = _tankLevels.copyWith(
-      rawWaterPercent: rawPercent,
-      filteredWaterPercent: filteredPercent,
-      updatedAt: DateTime.now(),
-    );
+    final now = DateTime.now();
+    if (rawPercent != null) {
+      final clamped = rawPercent.clamp(0, 100);
+      _rawTank = _rawTank.copyWith(
+        currentLiters: (_rawTank.usableCapacityLiters * clamped) / 100.0,
+        updatedAt: now,
+      );
+    }
+    if (filteredPercent != null) {
+      final clamped = filteredPercent.clamp(0, 100);
+      _filteredTank = _filteredTank.copyWith(
+        currentLiters: (_filteredTank.usableCapacityLiters * clamped) / 100.0,
+        updatedAt: now,
+      );
+    }
+    _syncLegacyTankLevels(now);
     notifyListeners();
     _tankSaveDebounce?.cancel();
-    _tankSaveDebounce = Timer(const Duration(milliseconds: 220), () {
-      _repository.saveTankLevels(_tankLevels);
+    _tankSaveDebounce = Timer(const Duration(milliseconds: 220), () async {
+      await _repository.saveTank(_rawTank);
+      await _repository.saveTank(_filteredTank);
+      await _repository.saveTankLevels(_tankLevels);
     });
+  }
+
+  void _syncLegacyTankLevels(DateTime now) {
+    _tankLevels = TankLevels(
+      rawWaterPercent: _rawTank.fillPercentRounded,
+      filteredWaterPercent: _filteredTank.fillPercentRounded,
+      updatedAt: now,
+    );
+  }
+
+  /// Registra ingreso externo de agua (cisterna / red pública) en Tanque 1 (Cruda).
+  Future<double> registerRawTankRefill({
+    required double liters,
+    String notes = '',
+  }) async {
+    if (liters <= 0) return 0.0;
+    final now = DateTime.now();
+    final previous = _rawTank.currentLiters;
+    final updated = _rawTank.copyWith(
+      currentLiters: previous + liters,
+      updatedAt: now,
+    );
+    final actualDelta = updated.currentLiters - previous;
+    if (actualDelta <= 0) return 0.0;
+
+    final log = TankLog(
+      id: _uuid.v4(),
+      tankId: TankId.rawWater,
+      movementType: TankMovementType.ciscoRefill,
+      deltaLiters: actualDelta,
+      resultingLiters: updated.currentLiters,
+      notes: notes.trim(),
+      createdAt: now,
+    );
+
+    await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _reloadAll();
+    notifyListeners();
+    return actualDelta;
+  }
+
+  /// Transfiere agua 1:1 desde Tanque 1 (Cruda) hacia Tanque 2 (Filtrada),
+  /// limitado por el agua disponible en Cruda y el espacio libre en Filtrada.
+  Future<double> transferRawToFiltered({
+    required double liters,
+    String notes = '',
+  }) async {
+    final effective = TankInventoryService.clampTransferLiters(
+      requestedLiters: liters,
+      rawTank: _rawTank,
+      filteredTank: _filteredTank,
+    );
+    if (effective <= 0) return 0.0;
+
+    final now = DateTime.now();
+    final updatedRaw = _rawTank.copyWith(
+      currentLiters: _rawTank.currentLiters - effective,
+      updatedAt: now,
+    );
+    final updatedFiltered = _filteredTank.copyWith(
+      currentLiters: _filteredTank.currentLiters + effective,
+      updatedAt: now,
+    );
+
+    final trimmedNotes = notes.trim();
+    final rawLog = TankLog(
+      id: _uuid.v4(),
+      tankId: TankId.rawWater,
+      movementType: TankMovementType.filtrationTransfer,
+      deltaLiters: -effective,
+      resultingLiters: updatedRaw.currentLiters,
+      notes: trimmedNotes.isEmpty ? 'Trasvase hacia Tanque 2' : trimmedNotes,
+      createdAt: now,
+    );
+    final filteredLog = TankLog(
+      id: _uuid.v4(),
+      tankId: TankId.filteredWater,
+      movementType: TankMovementType.filtrationTransfer,
+      deltaLiters: effective,
+      resultingLiters: updatedFiltered.currentLiters,
+      notes: trimmedNotes.isEmpty ? 'Filtrado desde Tanque 1' : trimmedNotes,
+      createdAt: now,
+    );
+
+    await _repository.saveTankUpdatesWithLogs(
+      tanks: [updatedRaw, updatedFiltered],
+      logs: [rawLog, filteredLog],
+    );
+    await _reloadAll();
+    notifyListeners();
+    return effective;
+  }
+
+  /// Aplica un ajuste manual clasificado desde el modal interactivo de tanques.
+  ///
+  /// Si el operador clasifica el movimiento como `filtrationTransfer`, sincroniza
+  /// automáticamente ambos tanques 1:1 (Cruda → Filtrada).
+  Future<void> adjustTankLevel({
+    required TankId tankId,
+    required double targetLiters,
+    required TankMovementType movementType,
+    String notes = '',
+  }) async {
+    final currentTank = tankById(tankId);
+    final clampedTarget = targetLiters.clamp(0.0, currentTank.usableCapacityLiters);
+    final delta = clampedTarget - currentTank.currentLiters;
+    if (delta.abs() < 0.01) return;
+
+    if (movementType == TankMovementType.filtrationTransfer) {
+      if (tankId == TankId.filteredWater && delta > 0) {
+        await transferRawToFiltered(liters: delta, notes: notes);
+        return;
+      }
+      if (tankId == TankId.rawWater && delta < 0) {
+        await transferRawToFiltered(liters: delta.abs(), notes: notes);
+        return;
+      }
+    }
+
+    final now = DateTime.now();
+    final updated = currentTank.copyWith(
+      currentLiters: clampedTarget,
+      updatedAt: now,
+    );
+    final log = TankLog(
+      id: _uuid.v4(),
+      tankId: tankId,
+      movementType: movementType,
+      deltaLiters: updated.currentLiters - currentTank.currentLiters,
+      resultingLiters: updated.currentLiters,
+      notes: notes.trim(),
+      createdAt: now,
+    );
+
+    await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Guarda un punto de calibración proyectiva (`r_min` para 0% o `r_max` para 100%)
+  /// y lo comparte automáticamente entre ambos tanques (son idénticos).
+  Future<void> saveTankPhotoCalibration({
+    required TankId tankId,
+    required bool isFullPoint,
+    required double radiusNormalized,
+  }) async {
+    if (radiusNormalized <= 0) return;
+    final now = DateTime.now();
+    final updatedRaw = _rawTank.copyWith(
+      calibRMax: isFullPoint ? radiusNormalized : null,
+      calibRMin: isFullPoint ? null : radiusNormalized,
+      updatedAt: now,
+    );
+    final updatedFiltered = _filteredTank.copyWith(
+      calibRMax: isFullPoint ? radiusNormalized : null,
+      calibRMin: isFullPoint ? null : radiusNormalized,
+      updatedAt: now,
+    );
+    await _repository.saveTankUpdatesWithLogs(
+      tanks: [updatedRaw, updatedFiltered],
+      logs: const [],
+    );
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Borra la calibración fotográfica compartida (0% y 100%) de ambos tanques
+  /// para poder recalibrarlos desde cero.
+  Future<void> clearTankPhotoCalibration([TankId? tankId]) async {
+    final now = DateTime.now();
+    final updatedRaw = _rawTank.copyWith(
+      clearCalibration: true,
+      updatedAt: now,
+    );
+    final updatedFiltered = _filteredTank.copyWith(
+      clearCalibration: true,
+      updatedAt: now,
+    );
+    await _repository.saveTankUpdatesWithLogs(
+      tanks: [updatedRaw, updatedFiltered],
+      logs: const [],
+    );
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Aplica una medición confirmada por foto guiada y la registra como `PHOTO_AUDIT`.
+  Future<void> applyPhotoMeasurement({
+    required TankId tankId,
+    required double detectedPercent,
+    required double radiusNormalized,
+  }) async {
+    final currentTank = tankById(tankId);
+    final clampedPct = detectedPercent.clamp(0.0, 100.0);
+    final targetLiters = (currentTank.usableCapacityLiters * clampedPct) / 100.0;
+    final now = DateTime.now();
+    final updated = currentTank.copyWith(
+      currentLiters: targetLiters,
+      updatedAt: now,
+    );
+    final log = TankLog(
+      id: _uuid.v4(),
+      tankId: tankId,
+      movementType: TankMovementType.photoAudit,
+      deltaLiters: updated.currentLiters - currentTank.currentLiters,
+      resultingLiters: updated.currentLiters,
+      notes: 'Auditoría foto (${clampedPct.toStringAsFixed(1)}%, r=${radiusNormalized.toStringAsFixed(3)})',
+      createdAt: now,
+    );
+
+    await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Actualiza la capacidad útil (L) y umbral de alerta (%) de un tanque.
+  Future<void> updateTankConfig({
+    required TankId tankId,
+    required double usableCapacityLiters,
+    required int lowAlertPercent,
+  }) async {
+    final currentTank = tankById(tankId);
+    final updated = currentTank.copyWith(
+      usableCapacityLiters: usableCapacityLiters,
+      lowAlertPercent: lowAlertPercent,
+      updatedAt: DateTime.now(),
+    );
+    await _repository.saveTank(updated);
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  Future<void> _deductFilteredWaterForItems({
+    required Iterable<OrderItem> items,
+    required String referenceOrderId,
+    required DateTime now,
+    required String notes,
+  }) async {
+    final breakdown = TankInventoryService.calculateDeductionForItems(
+      items: items,
+      bottleRinseWasteMl: _settings.bottleRinseWasteMl,
+    );
+    if (breakdown.totalLiters <= 0) return;
+
+    final previous = _filteredTank.currentLiters;
+    final updatedFiltered = _filteredTank.copyWith(
+      currentLiters: previous - breakdown.totalLiters,
+      updatedAt: now,
+    );
+    final log = TankLog(
+      id: _uuid.v4(),
+      tankId: TankId.filteredWater,
+      movementType: TankMovementType.saleDeduction,
+      deltaLiters: -breakdown.totalLiters,
+      wasteLiters: breakdown.rinseWasteLiters,
+      resultingLiters: updatedFiltered.currentLiters,
+      referenceOrderId: referenceOrderId,
+      notes: notes,
+      createdAt: now,
+    );
+    await _repository.saveTankUpdatesWithLogs(
+      tanks: [updatedFiltered],
+      logs: [log],
+    );
   }
 
   // --- Clientes ---
@@ -455,6 +779,18 @@ class AppState extends ChangeNotifier {
       settledAt: now,
     );
 
+    final dispensedItems = createdItems
+        .where(TankInventoryService.itemConsumesWaterAtCreation)
+        .toList();
+    if (dispensedItems.isNotEmpty) {
+      await _deductFilteredWaterForItems(
+        items: dispensedItems,
+        referenceOrderId: orderId,
+        now: now,
+        notes: 'Venta en mostrador',
+      );
+    }
+
     await _reloadAll();
     notifyListeners();
     return order;
@@ -477,6 +813,14 @@ class AppState extends ChangeNotifier {
     );
 
     await _repository.updateOrderItem(updated);
+    if (TankInventoryService.itemConsumesWaterOnDelivery(item)) {
+      await _deductFilteredWaterForItems(
+        items: [item],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Entrega de pendiente (${item.product.shortLabel})',
+      );
+    }
     await _mediaService.deleteCustodyPhoto(photoToDelete);
     await _reloadAll();
     notifyListeners();
@@ -539,6 +883,17 @@ class AppState extends ChangeNotifier {
       settlementOrder: settlementOrder,
       payment: payment,
     );
+
+    if (alsoMarkDelivered &&
+        !item.isDelivered &&
+        TankInventoryService.itemConsumesWaterOnDelivery(item)) {
+      await _deductFilteredWaterForItems(
+        items: [item],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Entrega y cobro (${item.product.shortLabel})',
+      );
+    }
 
     if (alsoMarkDelivered) {
       await _mediaService.deleteCustodyPhoto(photoToDelete);

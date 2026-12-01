@@ -72,6 +72,7 @@ class AppSettings {
     this.debtRatePolicy = DebtRatePolicy.currentRate,
     this.cashToleranceEnabled = true,
     this.cashToleranceBs = 10.0,
+    this.bottleRinseWasteMl = 500,
     this.floatingBubbleEnabled = false,
     this.pagoMovilBankCode = '',
     this.pagoMovilPhone = '',
@@ -118,6 +119,9 @@ class AppSettings {
 
   /// Tolerancia máxima de faltante en efectivo Bs. (10 Bs. por defecto).
   final double cashToleranceBs;
+
+  /// Merma configurable en mililitros por enjuague de cada botellón recargado (por defecto 500 ml).
+  final int bottleRinseWasteMl;
 
   /// Activa la burbuja flotante sobre otras apps para volver rápido al Mostrador.
   final bool floatingBubbleEnabled;
@@ -174,6 +178,7 @@ class AppSettings {
     DebtRatePolicy? debtRatePolicy,
     bool? cashToleranceEnabled,
     double? cashToleranceBs,
+    int? bottleRinseWasteMl,
     bool? floatingBubbleEnabled,
     String? pagoMovilBankCode,
     String? pagoMovilPhone,
@@ -197,6 +202,10 @@ class AppSettings {
       debtRatePolicy: debtRatePolicy ?? this.debtRatePolicy,
       cashToleranceEnabled: cashToleranceEnabled ?? this.cashToleranceEnabled,
       cashToleranceBs: cashToleranceBs ?? this.cashToleranceBs,
+      bottleRinseWasteMl: (bottleRinseWasteMl ?? this.bottleRinseWasteMl).clamp(
+        0,
+        5000,
+      ),
       floatingBubbleEnabled:
           floatingBubbleEnabled ?? this.floatingBubbleEnabled,
       pagoMovilBankCode: pagoMovilBankCode ?? this.pagoMovilBankCode,
@@ -225,6 +234,7 @@ class AppSettings {
     'debt_rate_policy': debtRatePolicy.code,
     'cash_tolerance_enabled': cashToleranceEnabled ? 1 : 0,
     'cash_tolerance_bs': cashToleranceBs,
+    'bottle_rinse_waste_ml': bottleRinseWasteMl,
     'floating_bubble_enabled': floatingBubbleEnabled ? 1 : 0,
     'pago_movil_bank_code': pagoMovilBankCode,
     'pago_movil_phone': pagoMovilPhone,
@@ -254,6 +264,10 @@ class AppSettings {
       ),
       cashToleranceEnabled: (map['cash_tolerance_enabled'] as int? ?? 1) == 1,
       cashToleranceBs: (map['cash_tolerance_bs'] as num?)?.toDouble() ?? 10.0,
+      bottleRinseWasteMl: ((map['bottle_rinse_waste_ml'] as int?) ?? 500).clamp(
+        0,
+        5000,
+      ),
       floatingBubbleEnabled:
           (map['floating_bubble_enabled'] as int? ?? 0) == 1,
       pagoMovilBankCode: (map['pago_movil_bank_code'] as String?) ?? '',

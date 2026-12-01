@@ -1,6 +1,7 @@
 import '../models/app_settings.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
+import '../models/tank.dart';
 import '../models/tank_levels.dart';
 
 /// Contrato de persistencia local-first.
@@ -16,6 +17,16 @@ abstract class AppRepository {
 
   Future<TankLevels> getTankLevels();
   Future<void> saveTankLevels(TankLevels levels);
+
+  // Inventario híbrido de doble tanque e historial (v6)
+  Future<List<TankEntity>> getTanks();
+  Future<void> saveTank(TankEntity tank);
+  Future<List<TankLog>> getTankLogs({int limit = 100});
+  Future<void> addTankLog(TankLog log);
+  Future<void> saveTankUpdatesWithLogs({
+    required List<TankEntity> tanks,
+    required List<TankLog> logs,
+  });
 
   // Clientes
   Future<List<Customer>> getCustomers();

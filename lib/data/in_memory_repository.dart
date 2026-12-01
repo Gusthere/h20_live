@@ -1,6 +1,7 @@
 import '../models/app_settings.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
+import '../models/tank.dart';
 import '../models/tank_levels.dart';
 import 'app_repository.dart';
 
@@ -10,10 +11,28 @@ class InMemoryAppRepository implements AppRepository {
     AppSettings? initialSettings,
     TankLevels? initialTanks,
   }) : _settings = initialSettings ?? AppSettings(updatedAt: DateTime.now()),
-       _tanks = initialTanks ?? TankLevels(updatedAt: DateTime.now());
+       _tanks = initialTanks ?? TankLevels(updatedAt: DateTime.now()) {
+    final now = DateTime.now();
+    _tankEntities[TankId.rawWater] = TankEntity(
+      id: TankId.rawWater,
+      usableCapacityLiters: 1000.0,
+      currentLiters: (_tanks.rawWaterPercent / 100.0) * 1000.0,
+      lowAlertPercent: 10,
+      updatedAt: now,
+    );
+    _tankEntities[TankId.filteredWater] = TankEntity(
+      id: TankId.filteredWater,
+      usableCapacityLiters: 1000.0,
+      currentLiters: (_tanks.filteredWaterPercent / 100.0) * 1000.0,
+      lowAlertPercent: 10,
+      updatedAt: now,
+    );
+  }
 
   AppSettings _settings;
   TankLevels _tanks;
+  final Map<TankId, TankEntity> _tankEntities = {};
+  final List<TankLog> _tankLogs = [];
   final Map<String, Customer> _customers = {};
   final Map<String, SaleOrder> _orders = {};
   final Map<String, OrderItem> _items = {};
@@ -36,6 +55,37 @@ class InMemoryAppRepository implements AppRepository {
   @override
   Future<void> saveTankLevels(TankLevels levels) async {
     _tanks = levels;
+  }
+
+  @override
+  Future<List<TankEntity>> getTanks() async => _tankEntities.values.toList();
+
+  @override
+  Future<void> saveTank(TankEntity tank) async {
+    _tankEntities[tank.id] = tank;
+  }
+
+  @override
+  Future<List<TankLog>> getTankLogs({int limit = 100}) async {
+    final sorted = List<TankLog>.of(_tankLogs)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return sorted.take(limit).toList();
+  }
+
+  @override
+  Future<void> addTankLog(TankLog log) async {
+    _tankLogs.add(log);
+  }
+
+  @override
+  Future<void> saveTankUpdatesWithLogs({
+    required List<TankEntity> tanks,
+    required List<TankLog> logs,
+  }) async {
+    for (final t in tanks) {
+      _tankEntities[t.id] = t;
+    }
+    _tankLogs.addAll(logs);
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/app_settings.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
+import '../models/tank.dart';
 import '../models/tank_levels.dart';
 import 'app_repository.dart';
 
@@ -11,7 +12,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 5;
+  static const _dbVersion = 6;
 
   Database? _db;
 
@@ -47,6 +48,7 @@ class SqliteAppRepository implements AppRepository {
             debt_rate_policy TEXT NOT NULL,
             cash_tolerance_enabled INTEGER NOT NULL DEFAULT 1,
             cash_tolerance_bs REAL NOT NULL,
+            bottle_rinse_waste_ml INTEGER NOT NULL DEFAULT 500,
             floating_bubble_enabled INTEGER NOT NULL DEFAULT 0,
             pago_movil_bank_code TEXT NOT NULL,
             pago_movil_phone TEXT NOT NULL,
@@ -66,6 +68,36 @@ class SqliteAppRepository implements AppRepository {
             updated_at TEXT NOT NULL
           )
         ''');
+
+        await db.execute('''
+          CREATE TABLE tanks (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            usable_capacity_liters REAL NOT NULL,
+            current_liters REAL NOT NULL,
+            low_alert_percent INTEGER NOT NULL DEFAULT 10,
+            calib_r_min REAL,
+            calib_r_max REAL,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE tank_logs (
+            id TEXT PRIMARY KEY,
+            tank_id TEXT NOT NULL,
+            movement_type TEXT NOT NULL,
+            delta_liters REAL NOT NULL,
+            waste_liters REAL NOT NULL DEFAULT 0,
+            resulting_liters REAL NOT NULL,
+            reference_order_id TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_tank_logs_created ON tank_logs(created_at DESC)',
+        );
 
         await db.execute('''
           CREATE TABLE customers (
@@ -208,6 +240,73 @@ class SqliteAppRepository implements AppRepository {
             'ALTER TABLE settings ADD COLUMN floating_bubble_enabled INTEGER NOT NULL DEFAULT 0',
           );
         }
+        if (oldVersion < 6) {
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN bottle_rinse_waste_ml INTEGER NOT NULL DEFAULT 500',
+          );
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS tanks (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              usable_capacity_liters REAL NOT NULL,
+              current_liters REAL NOT NULL,
+              low_alert_percent INTEGER NOT NULL DEFAULT 10,
+              calib_r_min REAL,
+              calib_r_max REAL,
+              updated_at TEXT NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS tank_logs (
+              id TEXT PRIMARY KEY,
+              tank_id TEXT NOT NULL,
+              movement_type TEXT NOT NULL,
+              delta_liters REAL NOT NULL,
+              waste_liters REAL NOT NULL DEFAULT 0,
+              resulting_liters REAL NOT NULL,
+              reference_order_id TEXT,
+              notes TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_tank_logs_created ON tank_logs(created_at DESC)',
+          );
+          // Migra porcentajes previos de tank_levels a litros útiles (base 1000 L)
+          final legacy = await db.query(
+            'tank_levels',
+            where: 'id = ?',
+            whereArgs: ['default'],
+            limit: 1,
+          );
+          final rawPct = legacy.isNotEmpty
+              ? ((legacy.first['raw_water_percent'] as int?) ?? 75)
+              : 75;
+          final filtPct = legacy.isNotEmpty
+              ? ((legacy.first['filtered_water_percent'] as int?) ?? 80)
+              : 80;
+          final nowIso = DateTime.now().toIso8601String();
+          await db.insert('tanks', {
+            'id': TankId.rawWater.code,
+            'name': TankId.rawWater.title,
+            'usable_capacity_liters': 1000.0,
+            'current_liters': (rawPct / 100.0) * 1000.0,
+            'low_alert_percent': 10,
+            'calib_r_min': null,
+            'calib_r_max': null,
+            'updated_at': nowIso,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          await db.insert('tanks', {
+            'id': TankId.filteredWater.code,
+            'name': TankId.filteredWater.title,
+            'usable_capacity_liters': 1000.0,
+            'current_liters': (filtPct / 100.0) * 1000.0,
+            'low_alert_percent': 10,
+            'calib_r_min': null,
+            'calib_r_max': null,
+            'updated_at': nowIso,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
       },
     );
   }
@@ -260,6 +359,87 @@ class SqliteAppRepository implements AppRepository {
       levels.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  @override
+  Future<List<TankEntity>> getTanks() async {
+    final rows = await _database.query('tanks');
+    if (rows.isEmpty) {
+      final now = DateTime.now();
+      final legacy = await getTankLevels();
+      final defaults = [
+        TankEntity(
+          id: TankId.rawWater,
+          usableCapacityLiters: 1000.0,
+          currentLiters: (legacy.rawWaterPercent / 100.0) * 1000.0,
+          lowAlertPercent: 10,
+          updatedAt: now,
+        ),
+        TankEntity(
+          id: TankId.filteredWater,
+          usableCapacityLiters: 1000.0,
+          currentLiters: (legacy.filteredWaterPercent / 100.0) * 1000.0,
+          lowAlertPercent: 10,
+          updatedAt: now,
+        ),
+      ];
+      for (final tank in defaults) {
+        await saveTank(tank);
+      }
+      return defaults;
+    }
+    return rows.map(TankEntity.fromMap).toList();
+  }
+
+  @override
+  Future<void> saveTank(TankEntity tank) async {
+    await _database.insert(
+      'tanks',
+      tank.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<List<TankLog>> getTankLogs({int limit = 100}) async {
+    final rows = await _database.query(
+      'tank_logs',
+      orderBy: 'created_at DESC',
+      limit: limit,
+    );
+    return rows.map(TankLog.fromMap).toList();
+  }
+
+  @override
+  Future<void> addTankLog(TankLog log) async {
+    await _database.insert(
+      'tank_logs',
+      log.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> saveTankUpdatesWithLogs({
+    required List<TankEntity> tanks,
+    required List<TankLog> logs,
+  }) async {
+    await _database.transaction((txn) async {
+      for (final tank in tanks) {
+        await txn.insert(
+          'tanks',
+          tank.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final log in logs) {
+        await txn.insert(
+          'tank_logs',
+          log.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 
   @override
