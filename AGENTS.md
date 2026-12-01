@@ -11,12 +11,13 @@ sincronización en la nube (Fase 2).
   (`SqliteAppRepository` en producción, `InMemoryAppRepository` en pruebas).
 - Estructura en `lib/`:
   - `app/` (`app.dart`, `app_state.dart`, `app_theme.dart`): tema claro/oscuro, tokens `H2oColors`, raíz y estado central.
-  - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank_levels.dart`, `venezuelan_banks.dart`.
+  - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank.dart`, `tank_levels.dart`, `venezuelan_banks.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`.
-  - `services/`: `pricing_service.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`.
+  - `services/`: `pricing_service.dart`, `tank_inventory_service.dart`, `water_circle_detector.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`, `floating_bubble_service.dart`.
   - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`, `h2o_logo_icon.dart`.
-  - `screens/`: `home_shell.dart`, `dashboard_screen.dart`, `pos_screen.dart`, `pending_screen.dart`, `reports_screen.dart`, `settings_screen.dart`.
-- Procesamiento 100% local en dispositivo para QR (`google_mlkit_barcode_scanning` + `image`)
+  - `screens/`: `home_shell.dart`, `dashboard_screen.dart`, `tank_photo_measure_screen.dart`, `pos_screen.dart`, `pending_screen.dart`, `reports_screen.dart`, `settings_screen.dart`.
+- Procesamiento 100% local en dispositivo para QR (`google_mlkit_barcode_scanning` + `image`),
+  medición proyectiva de tanques (`camera` + `sensors_plus` + `WaterCircleDetector`)
   y compresión/purga de fotografías de custodia (`image_picker` + `path_provider`).
 
 ## Convenciones
@@ -31,8 +32,8 @@ sincronización en la nube (Fase 2).
   viven en `PricingService`, desacopladas de la UI y cubiertas por pruebas unitarias.
 
 ## Datos
-- Base de datos SQLite local `h2o_live.db` con tablas: `settings`, `tank_levels`, `customers`,
-  `orders`, `order_items` y `order_payments`.
+- Base de datos SQLite local `h2o_live.db` con tablas: `settings`, `tanks`, `tank_logs`, `tank_levels`,
+  `customers`, `orders`, `order_items` y `order_payments`.
 - Todas las entidades transaccionales usan **UUID v4** como clave primaria y marcas de tiempo
   `created_at` / `updated_at` para compatibilidad directa con sincronización en la nube (Fase 2).
 - Si modificas el esquema de `h2o_live.db`, incrementa `_dbVersion` y añade migración en
@@ -63,6 +64,13 @@ sincronización en la nube (Fase 2).
   dispositivo (`DateTime(now.year, now.month, now.day)`), nunca recortando cadenas UTC.
 - **Offline-first:** La consulta a la API BCV (`ve.dolarapi.com`) nunca debe bloquear el inicio
   ni las ventas; ante fallo o modo manual (`isManualRateOverride`), operar con la tasa local.
+- **Inventario híbrido de doble tanque:** `raw_water` (Tanque 1) y `filtered_water` (Tanque 2)
+  tienen capacidad útil independiente (por defecto `1.000 L`, `0%` operativo = corte de succión)
+  y calibración proyectiva 1/r de 2 puntos (`calib_r_min`, `calib_r_max`). Las ventas descuentan
+  automáticamente de Agua Filtrada litros netos + merma de enjuague en ml (`bottleRinseWasteMl`,
+  solo en botellones, nunca en botella 1 L ni solo envase); estados diferidos (`paidJugToBring` y
+  `unpaidJugAtStore` vacío) descuentan al entregar. Las fotos temporales de medición de tanques se
+  eliminan siempre al confirmar, repetir o cancelar.
 
 ## Forma de trabajar
 - Haz solo lo que se pide: no añadas funcionalidades fuera del alcance acordado.
