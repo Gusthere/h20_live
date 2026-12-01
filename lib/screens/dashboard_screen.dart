@@ -4,10 +4,15 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/app_theme.dart';
 import '../models/order.dart';
 import '../models/product.dart';
+import '../models/tank.dart';
 import '../services/pricing_service.dart';
+import '../services/tank_inventory_service.dart';
+import '../utils/number_formatting.dart';
 import '../widgets/cylindrical_tank.dart';
+import 'tank_photo_measure_screen.dart';
 
 /// Pantalla principal: resumen del día, tanques cilíndricos interactivos
 /// y galería visual de botellones actualmente en custodia en el local (§2.4, §2.5).
@@ -25,7 +30,9 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final todaySummary = appState.buildReportSummary(weekly: false);
     final custodyItems = appState.custodyItems;
-    final tanks = appState.tankLevels;
+    final rawTank = appState.rawTank;
+    final filteredTank = appState.filteredTank;
+    final tokens = H2oColors.of(context);
 
     return RefreshIndicator(
       onRefresh: () => appState.refreshExchangeRateFromApi(),
@@ -42,7 +49,7 @@ class DashboardScreen extends StatelessWidget {
                   subtitle:
                       '${todaySummary.unitsSoldCash} uds. al contado',
                   icon: Icons.payments_outlined,
-                  accent: const Color(0xFF0277BD),
+                  accent: tokens.primary,
                 ),
               ),
               const SizedBox(width: 12),
@@ -56,8 +63,8 @@ class DashboardScreen extends StatelessWidget {
                       '${appState.allPendingDebtItems.length} fiados activos',
                   icon: Icons.receipt_long_outlined,
                   accent: todaySummary.totalActiveDebtBs > 0
-                      ? const Color(0xFFC62828)
-                      : const Color(0xFF2E7D32),
+                      ? tokens.danger
+                      : tokens.success,
                 ),
               ),
             ],
@@ -79,14 +86,12 @@ class DashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 18),
 
-          // Sección de Tanques Cilíndricos Interactivos (§2.5)
+          // Sección de Tanques Cilíndricos Interactivos (Doble Tanque Híbrido)
           Card(
             elevation: 0,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
-              side: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
-              ),
+              side: BorderSide(color: tokens.border),
             ),
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -95,69 +100,97 @@ class DashboardScreen extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(
-                        Icons.water_drop_outlined,
-                        color: Color(0xFF0277BD),
-                      ),
+                      Icon(Icons.water_drop_outlined, color: tokens.primary),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Inventario Visual de Tanques',
+                          'Inventario de Tanques',
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
-                      Text(
-                        'Toca o usa +/-',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      TextButton.icon(
+                        onPressed: () => _showTankLogsModal(context),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
+                        icon: const Icon(Icons.history_rounded, size: 18),
+                        label: const Text('Historial'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       Expanded(
                         child: CylindricalTankWidget(
                           key: const Key('tank_raw'),
-                          title: 'Tanque 1',
-                          subtitle: 'Agua cruda (calle)',
-                          percent: tanks.rawWaterPercent,
+                          title: rawTank.id.title,
+                          subtitle: rawTank.id.subtitle,
+                          percent: rawTank.fillPercentRounded,
+                          lowAlertPercent: rawTank.lowAlertPercent,
+                          litersLabel:
+                              '${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L',
                           baseWaterColor: const Color(0xFF5C8D89),
                           enableDirectDrag: false,
+                          showStepControls: false,
                           onTapTank: () => _showTankAdjustModal(
                             context,
-                            title: 'Tanque 1 · Agua cruda',
-                            initialPercent: tanks.rawWaterPercent,
+                            tank: rawTank,
                             waterColor: const Color(0xFF5C8D89),
-                            onChanged: (v) =>
-                                appState.updateTankLevels(rawPercent: v),
                           ),
-                          onChanged: (v) =>
-                              appState.updateTankLevels(rawPercent: v),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: CylindricalTankWidget(
                           key: const Key('tank_filtered'),
-                          title: 'Tanque 2',
-                          subtitle: 'Agua filtrada',
-                          percent: tanks.filteredWaterPercent,
-                          baseWaterColor: const Color(0xFF0288D1),
+                          title: filteredTank.id.title,
+                          subtitle: filteredTank.id.subtitle,
+                          percent: filteredTank.fillPercentRounded,
+                          lowAlertPercent: filteredTank.lowAlertPercent,
+                          litersLabel:
+                              '${NumberFormatting.formatInput(filteredTank.currentLiters, maxDecimals: 0)} L',
+                          baseWaterColor: tokens.primary,
                           enableDirectDrag: false,
+                          showStepControls: false,
                           onTapTank: () => _showTankAdjustModal(
                             context,
-                            title: 'Tanque 2 · Agua filtrada',
-                            initialPercent: tanks.filteredWaterPercent,
-                            waterColor: const Color(0xFF0288D1),
-                            onChanged: (v) =>
-                                appState.updateTankLevels(filteredPercent: v),
+                            tank: filteredTank,
+                            waterColor: tokens.primary,
                           ),
-                          onChanged: (v) =>
-                              appState.updateTankLevels(filteredPercent: v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const Key('btn_refill_raw_tank'),
+                          onPressed: () => _showRawRefillModal(context),
+                          icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                          label: const Text(
+                            'Llenar Cruda',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          key: const Key('btn_transfer_raw_to_filtered'),
+                          onPressed: () => _showTransferModal(context),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                          label: const Text(
+                            'Filtrar (1→2)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ],
@@ -221,69 +254,752 @@ class DashboardScreen extends StatelessWidget {
 
   Future<void> _showTankAdjustModal(
     BuildContext context, {
-    required String title,
-    required int initialPercent,
+    required TankEntity tank,
     required Color waterColor,
-    required ValueChanged<int> onChanged,
   }) {
-    var current = initialPercent;
+    final initialPercent = tank.fillPercentRounded;
+    var currentPercent = initialPercent;
+    var selectedType = TankMovementType.manualAdjust;
+
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       enableDrag: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    const SizedBox(width: 40),
-                    Expanded(
-                      child: Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
+        builder: (ctx, setModalState) {
+          final tokens = H2oColors.of(ctx);
+          final targetLiters = (tank.usableCapacityLiters * currentPercent) / 100.0;
+          final deltaLiters = targetLiters - tank.currentLiters;
+          final hasChanged = currentPercent != initialPercent;
+          final rawTank = appState.rawTank;
+          final filteredTank = appState.filteredTank;
+
+          final isRaw = tank.id == TankId.rawWater;
+          final secondaryIsTransfer = !isRaw || deltaLiters < 0;
+          final secondaryType = secondaryIsTransfer
+              ? TankMovementType.filtrationTransfer
+              : TankMovementType.ciscoRefill;
+          final secondaryLabel =
+              secondaryIsTransfer ? 'Transferir 1→2' : 'Recarga';
+
+          final bool secondaryEnabled;
+          String? validationNote;
+          if (isRaw) {
+            if (deltaLiters < 0) {
+              secondaryEnabled = filteredTank.freeCapacityLiters > 0;
+              if (!secondaryEnabled) {
+                validationNote = 'Tanque 2 ya está lleno para transferir.';
+              }
+            } else {
+              secondaryEnabled = deltaLiters > 0;
+            }
+          } else {
+            if (deltaLiters > 0 && rawTank.currentLiters <= 0) {
+              secondaryEnabled = false;
+              validationNote = 'Sin agua disponible en Tanque 1 para transferir.';
+            } else {
+              secondaryEnabled = deltaLiters > 0 && rawTank.currentLiters > 0;
+              if (selectedType == TankMovementType.filtrationTransfer &&
+                  deltaLiters > rawTank.currentLiters) {
+                validationNote =
+                    'Máximo transferible desde Tanque 1: ${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L.';
+              }
+            }
+          }
+
+          final effectiveSelectedType =
+              (selectedType == secondaryType && secondaryEnabled)
+                  ? selectedType
+                  : TankMovementType.manualAdjust;
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(width: 40),
+                      Expanded(
+                        child: Text(
+                          '${tank.id.title} · ${tank.id.subtitle}',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
+                      IconButton(
+                        tooltip: 'Cerrar',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Capacidad útil: ${NumberFormatting.formatInput(tank.usableCapacityLiters, maxDecimals: 0)} L · Alerta ≤ ${tank.lowAlertPercent}%',
+                    style: TextStyle(fontSize: 12, color: tokens.muted),
+                  ),
+                  const SizedBox(height: 8),
+                  CylindricalTankWidget(
+                    title: '',
+                    subtitle: 'Arrastra el nivel verticalmente',
+                    percent: currentPercent,
+                    lowAlertPercent: tank.lowAlertPercent,
+                    litersLabel:
+                        '${NumberFormatting.formatInput(targetLiters, maxDecimals: 0)} L',
+                    baseWaterColor: waterColor,
+                    enableDirectDrag: true,
+                    width: 124,
+                    height: 185,
+                    onChanged: (v) {
+                      setModalState(() {
+                        currentPercent = v;
+                        final nextTarget =
+                            (tank.usableCapacityLiters * v) / 100.0;
+                        final nextDelta = nextTarget - tank.currentLiters;
+                        if (isRaw && nextDelta < 0 &&
+                            selectedType == TankMovementType.ciscoRefill) {
+                          selectedType = TankMovementType.manualAdjust;
+                        } else if (nextDelta <= 0 && !isRaw) {
+                          selectedType = TankMovementType.manualAdjust;
+                        } else if (nextDelta == 0) {
+                          selectedType = TankMovementType.manualAdjust;
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  // Sección siempre visible por encima del botón de foto para
+                  // evitar que el tanque salte verticalmente al arrastrar.
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tokens.neutralTint,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: tokens.border),
                     ),
-                    IconButton(
-                      tooltip: 'Cerrar',
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      icon: const Icon(Icons.close_rounded),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasChanged
+                              ? 'Clasificar cambio (${deltaLiters >= 0 ? '+' : ''}${NumberFormatting.formatInput(deltaLiters, maxDecimals: 0)} L)'
+                              : 'Tipo de movimiento',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _ModalTypeButton(
+                                label: 'Corrección',
+                                selected: effectiveSelectedType ==
+                                    TankMovementType.manualAdjust,
+                                enabled: true,
+                                onTap: () => setModalState(
+                                  () => selectedType =
+                                      TankMovementType.manualAdjust,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _ModalTypeButton(
+                                label: secondaryLabel,
+                                selected: effectiveSelectedType == secondaryType,
+                                enabled: secondaryEnabled,
+                                onTap: secondaryEnabled
+                                    ? () => setModalState(
+                                        () => selectedType = secondaryType,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (validationNote != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            validationNote,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.warningBorder,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: Key('btn_photo_measure_${tank.id.code}'),
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        final detected = await Navigator.of(context)
+                            .push<double?>(
+                              MaterialPageRoute<double?>(
+                                builder: (_) => TankPhotoMeasureScreen(
+                                  appState: appState,
+                                  tankId: tank.id,
+                                ),
+                              ),
+                            );
+                        if (detected != null && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${tank.id.title} actualizado por foto a ${detected.round()}%.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.camera_alt_outlined, size: 19),
+                      label: Text(
+                        tank.isPhotoCalibrated
+                            ? 'Medir con foto guiada'
+                            : 'Calibrar / Medir con foto',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: FilledButton(
+                      onPressed: () async {
+                        if (hasChanged) {
+                          await appState.adjustTankLevel(
+                            tankId: tank.id,
+                            targetLiters: targetLiters,
+                            movementType: effectiveSelectedType,
+                          );
+                        }
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
+                      child: Text(hasChanged ? 'Confirmar ajuste' : 'Listo'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showRawRefillModal(BuildContext context) {
+    final rawTank = appState.rawTank;
+    final initialPercent = rawTank.fillPercentRounded;
+    var targetPercent = initialPercent;
+    var source = 'Agua de la calle';
+
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final tokens = H2oColors.of(ctx);
+          final targetLiters =
+              (rawTank.usableCapacityLiters * targetPercent) / 100.0;
+          final addedLiters = (targetLiters - rawTank.currentLiters).clamp(
+            0.0,
+            rawTank.freeCapacityLiters,
+          );
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(width: 40),
+                      Expanded(
+                        child: Text(
+                          'Llenar Tanque 1 (Cruda)',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Cerrar',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: 'Agua de la calle',
+                        label: Text('Agua de la calle'),
+                        icon: Icon(Icons.water_rounded, size: 17),
+                      ),
+                      ButtonSegment(
+                        value: 'Cisterna',
+                        label: Text('Cisterna'),
+                        icon: Icon(Icons.local_shipping_outlined, size: 17),
+                      ),
+                    ],
+                    selected: {source},
+                    onSelectionChanged: (sel) =>
+                        setModalState(() => source = sel.first),
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: CylindricalTankWidget(
+                      title: '',
+                      subtitle: 'Arrastra hasta el nuevo nivel',
+                      percent: targetPercent,
+                      lowAlertPercent: rawTank.lowAlertPercent,
+                      litersLabel:
+                          '${NumberFormatting.formatInput(targetLiters, maxDecimals: 0)} L',
+                      baseWaterColor: const Color(0xFF5C8D89),
+                      enableDirectDrag: true,
+                      width: 124,
+                      height: 180,
+                      onChanged: (v) {
+                        setModalState(
+                          () => targetPercent = v.clamp(initialPercent, 100),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final detected = await Navigator.of(ctx).push<double?>(
+                        MaterialPageRoute<double?>(
+                          builder: (_) => TankPhotoMeasureScreen(
+                            appState: appState,
+                            tankId: TankId.rawWater,
+                            returnPercentOnly: true,
+                          ),
+                        ),
+                      );
+                      if (detected != null) {
+                        setModalState(() {
+                          targetPercent = detected.round().clamp(
+                            initialPercent,
+                            100,
+                          );
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    label: Text(
+                      rawTank.isPhotoCalibrated
+                          ? 'Medir nuevo nivel con foto'
+                          : 'Calibrar / Medir con foto',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    addedLiters > 0
+                        ? 'Ingreso estimado: +${NumberFormatting.formatInput(addedLiters, maxDecimals: 0)} L ($source)'
+                        : 'Sube el nivel arrastrando el tanque o mide con foto.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: addedLiters > 0 ? tokens.success : tokens.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 46,
+                    child: FilledButton.icon(
+                      onPressed: addedLiters <= 0
+                          ? null
+                          : () async {
+                              final added = await appState
+                                  .registerRawTankRefill(
+                                    liters: addedLiters,
+                                    notes: source,
+                                  );
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              if (context.mounted && added > 0) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Recarga ($source): +${NumberFormatting.formatInput(added, maxDecimals: 0)} L en Tanque 1.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.check_rounded),
+                      label: const Text('Confirmar llenado'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showTransferModal(BuildContext context) {
+    final rawTank = appState.rawTank;
+    final filteredTank = appState.filteredTank;
+    final maxTransfer = TankInventoryService.clampTransferLiters(
+      requestedLiters: rawTank.usableCapacityLiters,
+      rawTank: rawTank,
+      filteredTank: filteredTank,
+    );
+    final initialFilteredPct = filteredTank.fillPercentRounded;
+    final maxTargetLiters = filteredTank.currentLiters + maxTransfer;
+    final maxTargetPct = filteredTank.usableCapacityLiters > 0
+        ? ((maxTargetLiters / filteredTank.usableCapacityLiters) * 100.0)
+              .round()
+              .clamp(initialFilteredPct, 100)
+        : initialFilteredPct;
+    var targetFilteredPct = initialFilteredPct;
+
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final tokens = H2oColors.of(ctx);
+          final targetLiters =
+              (filteredTank.usableCapacityLiters * targetFilteredPct) / 100.0;
+          final transferLiters = (targetLiters - filteredTank.currentLiters)
+              .clamp(0.0, maxTransfer);
+          final remainingRawLiters = (rawTank.currentLiters - transferLiters)
+              .clamp(0.0, rawTank.usableCapacityLiters);
+          final remainingRawPct = rawTank.usableCapacityLiters > 0
+              ? ((remainingRawLiters / rawTank.usableCapacityLiters) * 100.0)
+                    .round()
+              : 0;
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(width: 40),
+                      Expanded(
+                        child: Text(
+                          'Filtrar (Tanque 1 → Tanque 2)',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Cerrar',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  if (maxTransfer <= 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        rawTank.currentLiters <= 0
+                            ? 'No hay agua disponible en Tanque 1 (Cruda).'
+                            : 'El Tanque 2 (Filtrada) ya está lleno.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: tokens.warningBorder,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      'Disponible en Cruda: ${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L · Máximo en Tanque 2: $maxTargetPct%',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: tokens.muted),
+                    ),
+                    const SizedBox(height: 10),
+                    Center(
+                      child: CylindricalTankWidget(
+                        title: 'Tanque 2 (Filtrada)',
+                        subtitle: 'Arrastra hasta el nuevo nivel',
+                        percent: targetFilteredPct,
+                        lowAlertPercent: filteredTank.lowAlertPercent,
+                        litersLabel:
+                            '${NumberFormatting.formatInput(targetLiters, maxDecimals: 0)} L',
+                        baseWaterColor: tokens.primary,
+                        enableDirectDrag: true,
+                        width: 124,
+                        height: 180,
+                        onChanged: (v) {
+                          setModalState(
+                            () => targetFilteredPct = v.clamp(
+                              initialFilteredPct,
+                              maxTargetPct,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final detected = await Navigator.of(ctx).push<double?>(
+                          MaterialPageRoute<double?>(
+                            builder: (_) => TankPhotoMeasureScreen(
+                              appState: appState,
+                              tankId: TankId.filteredWater,
+                              returnPercentOnly: true,
+                            ),
+                          ),
+                        );
+                        if (detected != null) {
+                          setModalState(() {
+                            targetFilteredPct = detected.round().clamp(
+                              initialFilteredPct,
+                              maxTargetPct,
+                            );
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      label: Text(
+                        filteredTank.isPhotoCalibrated
+                            ? 'Medir Tanque 2 con foto'
+                            : 'Calibrar / Medir con foto',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      transferLiters > 0
+                          ? 'Trasvasando +${NumberFormatting.formatInput(transferLiters, maxDecimals: 0)} L · Cruda quedará en $remainingRawPct% (${NumberFormatting.formatInput(remainingRawLiters, maxDecimals: 0)} L)'
+                          : 'Sube el nivel de Tanque 2 o mide con foto.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            transferLiters > 0 ? tokens.primary : tokens.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 46,
+                      child: FilledButton.icon(
+                        onPressed: transferLiters <= 0
+                            ? null
+                            : () async {
+                                final transferred = await appState
+                                    .transferRawToFiltered(
+                                      liters: transferLiters,
+                                    );
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                if (context.mounted && transferred > 0) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Se filtraron ${NumberFormatting.formatInput(transferred, maxDecimals: 0)} L hacia Tanque 2.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                        icon: const Icon(Icons.swap_horiz_rounded),
+                        label: const Text('Confirmar trasvase'),
+                      ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                CylindricalTankWidget(
-                  title: '',
-                  subtitle: 'Arrastra el nivel verticalmente',
-                  percent: current,
-                  baseWaterColor: waterColor,
-                  enableDirectDrag: true,
-                  width: 124,
-                  height: 185,
-                  onChanged: (v) {
-                    setModalState(() => current = v);
-                    onChanged(v);
-                  },
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('Listo'),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showTankLogsModal(BuildContext context) {
+    final logs = appState.tankLogs;
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final tokens = H2oColors.of(ctx);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.65,
+          minChildSize: 0.4,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (ctx, scrollCtrl) => SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Historial de Movimientos (${logs.length})',
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
                   ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: logs.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Aún no hay movimientos registrados en los tanques.',
+                          ),
+                        )
+                      : ListView.separated(
+                          controller: scrollCtrl,
+                          padding: const EdgeInsets.all(16),
+                          itemCount: logs.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (_, index) {
+                            final log = logs[index];
+                            final isPositive = log.deltaLiters >= 0;
+                            final color = isPositive
+                                ? tokens.success
+                                : tokens.danger;
+                            final icon = switch (log.movementType) {
+                              TankMovementType.ciscoRefill =>
+                                Icons.local_shipping_outlined,
+                              TankMovementType.filtrationTransfer =>
+                                Icons.swap_horiz_rounded,
+                              TankMovementType.saleDeduction =>
+                                Icons.point_of_sale_rounded,
+                              TankMovementType.manualAdjust =>
+                                Icons.tune_rounded,
+                              TankMovementType.photoAudit =>
+                                Icons.camera_alt_outlined,
+                            };
+
+                            final deltaStr =
+                                '${isPositive ? '+' : '-'}${NumberFormatting.formatInput(log.deltaLiters.abs(), maxDecimals: 1)} L';
+                            final wasteNote = log.wasteLiters > 0
+                                ? ' (neto ${NumberFormatting.formatInput(log.netLiters, maxDecimals: 1)} L + merma ${NumberFormatting.formatInput(log.wasteLiters, maxDecimals: 1)} L)'
+                                : '';
+
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: tokens.card,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: tokens.border),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: color.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(icon, size: 19, color: color),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${log.tankId.title} · ${log.movementType.label}',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13,
+                                                  color: tokens.ink,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              deltaStr,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 13,
+                                                color: color,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Quedó en ${NumberFormatting.formatInput(log.resultingLiters, maxDecimals: 0)} L$wasteNote',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: tokens.muted,
+                                          ),
+                                        ),
+                                        if (log.notes.isNotEmpty)
+                                          Text(
+                                            log.notes,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: tokens.muted,
+                                            ),
+                                          ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          DateFormat(
+                                            'dd/MM/yyyy HH:mm',
+                                          ).format(log.createdAt),
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            color: tokens.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -530,5 +1246,67 @@ class _CustodyCard extends StatelessWidget {
         ),
       );
     }
+  }
+}
+
+class _ModalTypeButton extends StatelessWidget {
+  const _ModalTypeButton({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final bg = !enabled
+        ? tokens.card.withValues(alpha: 0.45)
+        : selected
+            ? tokens.primary.withValues(alpha: 0.16)
+            : tokens.card;
+    final borderColor = !enabled
+        ? tokens.border.withValues(alpha: 0.5)
+        : selected
+            ? tokens.primary
+            : tokens.border;
+    final textColor = !enabled
+        ? tokens.muted.withValues(alpha: 0.5)
+        : selected
+            ? tokens.primary
+            : tokens.ink;
+
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: borderColor,
+            width: selected && enabled ? 1.6 : 1.0,
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected && enabled ? FontWeight.w800 : FontWeight.w600,
+            color: textColor,
+          ),
+        ),
+      ),
+    );
   }
 }

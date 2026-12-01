@@ -5,17 +5,21 @@ import '../app/app_theme.dart';
 /// Gráfico interactivo de tanque cilíndrico vertical (tipo torre).
 ///
 /// En modo interactivo permite arrastrar verticalmente el nivel del líquido
-/// en incrementos de 5% (0% a 100%) y muestra alerta visual cuando <= 20%.
-class CylindricalTankWidget extends StatelessWidget {
+/// en incrementos de 5% (0% a 100%), muestra tooltip en vivo de litros y %
+/// durante el arrastre y alerta visual cuando <= [lowAlertPercent].
+class CylindricalTankWidget extends StatefulWidget {
   const CylindricalTankWidget({
     super.key,
     required this.title,
     required this.subtitle,
     required this.percent,
     required this.baseWaterColor,
+    this.lowAlertPercent = 10,
+    this.litersLabel,
     this.onChanged,
     this.onTapTank,
     this.enableDirectDrag = true,
+    this.showStepControls = true,
     this.height = 190,
     this.width = 110,
     this.compact = false,
@@ -25,25 +29,35 @@ class CylindricalTankWidget extends StatelessWidget {
   final String subtitle;
   final int percent;
   final Color baseWaterColor;
+  final int lowAlertPercent;
+  final String? litersLabel;
   final ValueChanged<int>? onChanged;
   final VoidCallback? onTapTank;
   final bool enableDirectDrag;
+  final bool showStepControls;
   final double height;
   final double width;
   final bool compact;
 
-  bool get _isLow => percent <= 20;
+  @override
+  State<CylindricalTankWidget> createState() => _CylindricalTankWidgetState();
+}
+
+class _CylindricalTankWidgetState extends State<CylindricalTankWidget> {
+  bool _isDragging = false;
+
+  bool get _isLow => widget.percent <= widget.lowAlertPercent;
 
   void _handleLocalY(double localY, double tankHeight) {
-    if (onChanged == null) return;
+    if (widget.onChanged == null) return;
     // Margen vertical para las elipses superior e inferior del cilindro.
     const capMargin = 16.0;
     final usableHeight = (tankHeight - capMargin * 2).clamp(1.0, tankHeight);
     final normalized = 1.0 - ((localY - capMargin) / usableHeight);
     final rawPercent = (normalized.clamp(0.0, 1.0) * 100).round();
     final snapped = ((rawPercent / 5).round() * 5).clamp(0, 100);
-    if (snapped != percent) {
-      onChanged!(snapped);
+    if (snapped != widget.percent) {
+      widget.onChanged!(snapped);
     }
   }
 
@@ -51,19 +65,20 @@ class CylindricalTankWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = H2oColors.of(context);
-    final activeColor = _isLow ? tokens.danger : baseWaterColor;
-    final interactive = onChanged != null;
+    final activeColor = _isLow ? tokens.danger : widget.baseWaterColor;
+    final interactive = widget.onChanged != null;
 
     Widget tankDrawing = SizedBox(
-      width: width,
-      height: height,
+      width: widget.width,
+      height: widget.height,
       child: Stack(
         alignment: Alignment.center,
+        clipBehavior: Clip.none,
         children: [
           CustomPaint(
-            size: Size(width, height),
+            size: Size(widget.width, widget.height),
             painter: _CylinderTankPainter(
-              fillRatio: percent.clamp(0, 100) / 100.0,
+              fillRatio: widget.percent.clamp(0, 100) / 100.0,
               waterColor: activeColor,
               isLow: _isLow,
             ),
@@ -73,8 +88,8 @@ class CylindricalTankWidget extends StatelessWidget {
             children: [
               Container(
                 padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 6 : 10,
-                  vertical: compact ? 2 : 4,
+                  horizontal: widget.compact ? 6 : 10,
+                  vertical: widget.compact ? 2 : 4,
                 ),
                 decoration: BoxDecoration(
                   color: tokens.card.withValues(alpha: 0.92),
@@ -85,16 +100,31 @@ class CylindricalTankWidget extends StatelessWidget {
                         : activeColor.withValues(alpha: 0.45),
                   ),
                 ),
-                child: Text(
-                  '$percent%',
-                  style: TextStyle(
-                    fontSize: compact ? 13 : 18,
-                    fontWeight: FontWeight.w800,
-                    color: _isLow ? tokens.danger : tokens.ink,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${widget.percent}%',
+                      style: TextStyle(
+                        fontSize: widget.compact ? 13 : 18,
+                        fontWeight: FontWeight.w800,
+                        color: _isLow ? tokens.danger : tokens.ink,
+                        height: 1.1,
+                      ),
+                    ),
+                    if (widget.litersLabel != null && !widget.compact)
+                      Text(
+                        widget.litersLabel!,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: _isLow ? tokens.danger : tokens.muted,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              if (_isLow && !compact) ...[
+              if (_isLow && !widget.compact) ...[
                 const SizedBox(height: 4),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -102,7 +132,7 @@ class CylindricalTankWidget extends StatelessWidget {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFD9534F),
+                    color: tokens.danger,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: const Text(
@@ -118,24 +148,57 @@ class CylindricalTankWidget extends StatelessWidget {
               ],
             ],
           ),
+          if (_isDragging && widget.enableDirectDrag)
+            Positioned(
+              top: -14,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: tokens.ink,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.2),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  widget.litersLabel != null
+                      ? '${widget.litersLabel} · ${widget.percent}%'
+                      : '${widget.percent}%',
+                  style: TextStyle(
+                    color: tokens.card,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
 
-    if (interactive && enableDirectDrag) {
+    if (interactive && widget.enableDirectDrag) {
       tankDrawing = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (details) => _handleLocalY(details.localPosition.dy, height),
-        onVerticalDragStart: (details) =>
-            _handleLocalY(details.localPosition.dy, height),
+        onTapDown: (details) =>
+            _handleLocalY(details.localPosition.dy, widget.height),
+        onVerticalDragStart: (details) {
+          setState(() => _isDragging = true);
+          _handleLocalY(details.localPosition.dy, widget.height);
+        },
         onVerticalDragUpdate: (details) =>
-            _handleLocalY(details.localPosition.dy, height),
+            _handleLocalY(details.localPosition.dy, widget.height),
+        onVerticalDragEnd: (_) => setState(() => _isDragging = false),
+        onVerticalDragCancel: () => setState(() => _isDragging = false),
         child: tankDrawing,
       );
-    } else if (onTapTank != null) {
+    } else if (widget.onTapTank != null) {
       tankDrawing = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTapTank,
+        onTap: widget.onTapTank,
         child: tankDrawing,
       );
     }
@@ -143,37 +206,38 @@ class CylindricalTankWidget extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            fontSize: compact ? 12 : 14,
-          ),
-        ),
-        if (!compact)
+        if (widget.title.isNotEmpty)
           Text(
-            subtitle,
+            widget.title,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontSize: widget.compact ? 12 : 14,
+            ),
+          ),
+        if (!widget.compact && widget.subtitle.isNotEmpty)
+          Text(
+            widget.subtitle,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontSize: 11,
             ),
           ),
-        SizedBox(height: compact ? 4 : 8),
+        SizedBox(height: widget.compact ? 4 : 8),
         tankDrawing,
-        if (interactive && !compact) ...[
+        if (interactive && widget.showStepControls && !widget.compact) ...[
           const SizedBox(height: 6),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               _StepChip(
                 icon: Icons.remove,
-                onTap: () => onChanged!((percent - 5).clamp(0, 100)),
+                onTap: () => widget.onChanged!((widget.percent - 5).clamp(0, 100)),
               ),
               const SizedBox(width: 6),
               Text(
-                enableDirectDrag ? 'Arrastra' : 'Toca',
+                widget.enableDirectDrag ? 'Arrastra' : 'Toca',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -181,7 +245,7 @@ class CylindricalTankWidget extends StatelessWidget {
               const SizedBox(width: 6),
               _StepChip(
                 icon: Icons.add,
-                onTap: () => onChanged!((percent + 5).clamp(0, 100)),
+                onTap: () => widget.onChanged!((widget.percent + 5).clamp(0, 100)),
               ),
             ],
           ),

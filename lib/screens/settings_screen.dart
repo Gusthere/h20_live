@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
 import '../models/app_settings.dart';
+import '../models/tank.dart';
 import '../models/venezuelan_banks.dart';
 import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
@@ -33,6 +34,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _exchangeRateCtrl;
   late final TextEditingController _roundingMultCtrl;
   late final TextEditingController _cashToleranceCtrl;
+  late final TextEditingController _rawTankCapCtrl;
+  late final TextEditingController _rawTankAlertCtrl;
+  late final TextEditingController _filteredTankCapCtrl;
+  late final TextEditingController _filteredTankAlertCtrl;
+  late final TextEditingController _rinseWasteMlCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _idNumberCtrl;
 
@@ -83,6 +89,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _cashToleranceCtrl = TextEditingController(
       text: NumberFormatting.formatInput(s.cashToleranceBs, maxDecimals: 0),
     );
+    final rawTank = widget.appState.rawTank;
+    final filteredTank = widget.appState.filteredTank;
+    _rawTankCapCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        rawTank.usableCapacityLiters,
+        maxDecimals: 0,
+      ),
+    );
+    _rawTankAlertCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        rawTank.lowAlertPercent.toDouble(),
+        maxDecimals: 0,
+      ),
+    );
+    _filteredTankCapCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        filteredTank.usableCapacityLiters,
+        maxDecimals: 0,
+      ),
+    );
+    _filteredTankAlertCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        filteredTank.lowAlertPercent.toDouble(),
+        maxDecimals: 0,
+      ),
+    );
+    _rinseWasteMlCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        s.bottleRinseWasteMl.toDouble(),
+        maxDecimals: 0,
+      ),
+    );
     _phoneCtrl = TextEditingController(text: s.pagoMovilPhone);
     _idNumberCtrl = TextEditingController(text: s.pagoMovilIdNumber);
 
@@ -107,6 +145,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _exchangeRateCtrl.dispose();
     _roundingMultCtrl.dispose();
     _cashToleranceCtrl.dispose();
+    _rawTankCapCtrl.dispose();
+    _rawTankAlertCtrl.dispose();
+    _filteredTankCapCtrl.dispose();
+    _filteredTankAlertCtrl.dispose();
+    _rinseWasteMlCtrl.dispose();
     _phoneCtrl.dispose();
     _idNumberCtrl.dispose();
     super.dispose();
@@ -132,6 +175,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final parsed = NumberFormatting.parseInt(value);
     if (parsed == null) return 'Entero inválido';
     if (parsed < 1 || parsed > 1000) return 'Entre 1 y 1.000';
+    return null;
+  }
+
+  String? _validateAlertPercent(String? value) {
+    final parsed = NumberFormatting.parseInt(value);
+    if (parsed == null) return 'Entero inválido';
+    if (parsed < 1 || parsed > 50) return 'Entre 1% y 50%';
+    return null;
+  }
+
+  String? _validateRinseWasteMl(String? value) {
+    final parsed = NumberFormatting.parseInt(value);
+    if (parsed == null) return 'Entero inválido';
+    if (parsed < 0 || parsed > 5000) return 'Entre 0 y 5.000 ml';
     return null;
   }
 
@@ -192,6 +249,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       cashToleranceBs: _cashToleranceEnabled
           ? _tryParseDouble(_cashToleranceCtrl.text)!
           : current.cashToleranceBs,
+      bottleRinseWasteMl: NumberFormatting.parseInt(_rinseWasteMlCtrl.text)!,
       floatingBubbleEnabled: _floatingBubbleEnabled,
       pagoMovilBankCode: _selectedBankCode,
       pagoMovilPhone: _phoneCtrl.text.trim(),
@@ -201,6 +259,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
 
     await widget.appState.updateSettings(updated);
+    await widget.appState.updateTankConfig(
+      tankId: TankId.rawWater,
+      usableCapacityLiters: _tryParseDouble(_rawTankCapCtrl.text)!,
+      lowAlertPercent: NumberFormatting.parseInt(_rawTankAlertCtrl.text)!,
+    );
+    await widget.appState.updateTankConfig(
+      tankId: TankId.filteredWater,
+      usableCapacityLiters: _tryParseDouble(_filteredTankCapCtrl.text)!,
+      lowAlertPercent: NumberFormatting.parseInt(_filteredTankAlertCtrl.text)!,
+    );
     if (switchedFromManualToApi) {
       // Al pasar de modo manual a API, sincroniza la tasa inmediatamente.
       widget.appState.refreshExchangeRateFromApi(
@@ -236,6 +304,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ? 'Tasa BCV actualizada: ${PricingService.formatBs(widget.appState.settings.exchangeRateBs)}'
               : 'Sin conexión; se mantiene la tasa en caché.',
         ),
+      ),
+    );
+  }
+
+  Future<void> _confirmResetCalibration() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Borrar calibración fotográfica'),
+        content: const Text(
+          'Se borrarán los puntos 0% y 100% compartidos por ambos tanques. La próxima vez que uses "Medir con foto" podrás calibrarlos nuevamente.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Borrar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.appState.clearTankPhotoCalibration();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Calibración fotográfica borrada para ambos tanques.'),
       ),
     );
   }
@@ -568,7 +667,127 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 14),
 
-            // 4. Pago Móvil y QR
+            // 4. Tanques y mermas
+            _SettingsCard(
+              icon: Icons.water_drop_outlined,
+              title: 'Tanques y mermas',
+              subtitle:
+                  'Capacidad útil (0% = corte de succión) y enjuague por botellón',
+              child: Column(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextFormField(
+                          controller: _rawTankCapCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
+                          validator: (v) =>
+                              _validatePositiveDouble(v, 'Tanque 1'),
+                          decoration: const InputDecoration(
+                            labelText: 'Tanque 1 (Cruda)',
+                            suffixText: 'L',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TextFormField(
+                          controller: _rawTankAlertCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(
+                              allowDecimal: false,
+                            ),
+                          ],
+                          validator: _validateAlertPercent,
+                          decoration: const InputDecoration(
+                            labelText: 'Alerta ≤',
+                            suffixText: '%',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextFormField(
+                          controller: _filteredTankCapCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
+                          validator: (v) =>
+                              _validatePositiveDouble(v, 'Tanque 2'),
+                          decoration: const InputDecoration(
+                            labelText: 'Tanque 2 (Filtrada)',
+                            suffixText: 'L',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TextFormField(
+                          controller: _filteredTankAlertCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(
+                              allowDecimal: false,
+                            ),
+                          ],
+                          validator: _validateAlertPercent,
+                          decoration: const InputDecoration(
+                            labelText: 'Alerta ≤',
+                            suffixText: '%',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const Key('field_rinse_waste_ml'),
+                    controller: _rinseWasteMlCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(allowDecimal: false),
+                    ],
+                    validator: _validateRinseWasteMl,
+                    decoration: const InputDecoration(
+                      labelText: 'Merma de enjuague por botellón',
+                      helperText:
+                          'Se descuenta de Agua Filtrada en recargas (no en botella 1 L)',
+                      suffixText: 'ml',
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Divider(),
+                  ),
+                  _TankCalibrationRow(
+                    tank: widget.appState.rawTank,
+                    onReset: _confirmResetCalibration,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 5. Pago Móvil y QR
             _SettingsCard(
               icon: Icons.qr_code_2_rounded,
               title: 'Pago Móvil y QR',
@@ -809,6 +1028,70 @@ class _SettingsCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TankCalibrationRow extends StatelessWidget {
+  const _TankCalibrationRow({
+    required this.tank,
+    required this.onReset,
+  });
+
+  final TankEntity tank;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final hasAny = tank.calibRMin != null || tank.calibRMax != null;
+    final statusText = tank.isPhotoCalibrated
+        ? 'Calibrado (0% y 100%)'
+        : tank.calibRMin != null
+            ? 'Solo 0% guardado (falta 100%)'
+            : tank.calibRMax != null
+                ? 'Solo 100% guardado (falta 0%)'
+                : 'Sin calibrar';
+
+    return Row(
+      children: [
+        Icon(
+          tank.isPhotoCalibrated
+              ? Icons.verified_outlined
+              : Icons.camera_alt_outlined,
+          size: 18,
+          color: tank.isPhotoCalibrated ? tokens.success : tokens.muted,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Calibración por foto (ambos tanques)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.ink,
+                ),
+              ),
+              Text(
+                statusText,
+                style: TextStyle(fontSize: 11.5, color: tokens.muted),
+              ),
+            ],
+          ),
+        ),
+        if (hasAny)
+          TextButton(
+            onPressed: onReset,
+            style: TextButton.styleFrom(
+              foregroundColor: tokens.danger,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('Borrar'),
+          ),
+      ],
     );
   }
 }
