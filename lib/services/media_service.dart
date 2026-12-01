@@ -157,9 +157,10 @@ class DeviceMediaService implements MediaService {
       await File(savedPath).writeAsBytes(img.encodePng(cropped), flush: true);
 
       return QrCropResult.success(savedPath);
-    } catch (e) {
-      return QrCropResult.failure(
-        'Error al procesar el código QR en el dispositivo: $e',
+    } catch (_) {
+      return const QrCropResult.failure(
+        'No se pudo procesar el código QR en el dispositivo. '
+        'Intenta con otra captura de pantalla más nítida.',
       );
     } finally {
       await scanner.close();
