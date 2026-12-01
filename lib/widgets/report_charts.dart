@@ -1,12 +1,13 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_theme.dart';
 import '../models/order.dart';
 import '../services/pricing_service.dart';
 
-/// Gráfica de distribución de ingresos recaudados por método de pago (§2.6).
+/// Gráfica de distribución porcentual de ingresos recaudados por método de pago (§2.6).
+///
+/// Muestra una barra apilada proporcional al 100% del total recaudado y el desglose
+/// con porcentaje real de cada método (nunca relativo al máximo individual).
 class RevenueMethodChart extends StatelessWidget {
   const RevenueMethodChart({
     super.key,
@@ -18,38 +19,46 @@ class RevenueMethodChart extends StatelessWidget {
   final double totalUsdReceived;
 
   Color _colorFor(PaymentMethod method) => switch (method) {
-    PaymentMethod.cashBs => const Color(0xFF2E7D32),
-    PaymentMethod.pagoMovil => const Color(0xFF0277BD),
-    PaymentMethod.posCard => const Color(0xFF6A1B9A),
-    PaymentMethod.cashUsd => const Color(0xFFEF6C00),
+    PaymentMethod.posCard => const Color(0xFF8B5CF6),
+    PaymentMethod.pagoMovil => const Color(0xFF0284C7),
+    PaymentMethod.cashBs => const Color(0xFF16A34A),
+    PaymentMethod.cashUsd => const Color(0xFFF59E0B),
   };
 
   @override
   Widget build(BuildContext context) {
-    final maxAmount = revenueByMethodBs.values.fold<double>(0.0, math.max);
+    final orderedMethods = [
+      PaymentMethod.posCard,
+      PaymentMethod.pagoMovil,
+      PaymentMethod.cashBs,
+      PaymentMethod.cashUsd,
+    ];
+    final total = orderedMethods.fold<double>(
+      0.0,
+      (sum, m) => sum + (revenueByMethodBs[m] ?? 0.0),
+    );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final method in PaymentMethod.values) ...[
-          _BarItem(
-            label: method.label,
-            valueLabel: method == PaymentMethod.cashUsd && totalUsdReceived > 0
-                ? '${PricingService.formatUsd(totalUsdReceived)} (${PricingService.formatBs(revenueByMethodBs[method] ?? 0)})'
-                : PricingService.formatBs(revenueByMethodBs[method] ?? 0),
-            ratio: maxAmount > 0
-                ? ((revenueByMethodBs[method] ?? 0) / maxAmount).clamp(0.0, 1.0)
-                : 0.0,
-            color: _colorFor(method),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ],
+    final segments = [
+      for (final m in orderedMethods)
+        _ChartSegment(
+          label: m.label,
+          valueLabel: m == PaymentMethod.cashUsd && totalUsdReceived > 0
+              ? '${PricingService.formatUsd(totalUsdReceived)} (${PricingService.formatBs(revenueByMethodBs[m] ?? 0)})'
+              : PricingService.formatBs(revenueByMethodBs[m] ?? 0),
+          value: revenueByMethodBs[m] ?? 0.0,
+          color: _colorFor(m),
+        ),
+    ];
+
+    return _ProportionalBreakdownChart(
+      segments: segments,
+      total: total,
+      emptyMessage: 'Sin ingresos registrados en este período.',
     );
   }
 }
 
-/// Gráfica comparativa de volumen y estado de botellones (§2.6).
+/// Gráfica comparativa de volumen y estado de botellones proporcional al 100% (§2.6).
 class BottleVolumeChart extends StatelessWidget {
   const BottleVolumeChart({
     super.key,
@@ -64,105 +73,170 @@ class BottleVolumeChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final maxUnits = [
-      unitsCash,
-      unitsCreditUnpaid,
-      unitsPaidUndelivered,
-    ].fold<int>(0, math.max);
+    final total = (unitsCash + unitsCreditUnpaid + unitsPaidUndelivered)
+        .toDouble();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _BarItem(
-          label: 'Al contado (Entregado y Pagado)',
-          valueLabel: '$unitsCash uds.',
-          ratio: maxUnits > 0 ? unitsCash / maxUnits : 0.0,
-          color: const Color(0xFF00838F),
-        ),
-        const SizedBox(height: 8),
-        _BarItem(
-          label: 'Fiados aún sin pagar',
-          valueLabel: '$unitsCreditUnpaid uds.',
-          ratio: maxUnits > 0 ? unitsCreditUnpaid / maxUnits : 0.0,
-          color: const Color(0xFFC62828),
-        ),
-        const SizedBox(height: 8),
-        _BarItem(
-          label: 'Pagados aún sin entregar',
-          valueLabel: '$unitsPaidUndelivered uds.',
-          ratio: maxUnits > 0 ? unitsPaidUndelivered / maxUnits : 0.0,
-          color: const Color(0xFF1565C0),
-        ),
-      ],
+    final segments = [
+      _ChartSegment(
+        label: 'Al contado (Entregado y Pagado)',
+        valueLabel: '$unitsCash uds.',
+        value: unitsCash.toDouble(),
+        color: const Color(0xFF06B6D4),
+      ),
+      _ChartSegment(
+        label: 'Fiados aún sin pagar',
+        valueLabel: '$unitsCreditUnpaid uds.',
+        value: unitsCreditUnpaid.toDouble(),
+        color: const Color(0xFFEF4444),
+      ),
+      _ChartSegment(
+        label: 'Pagados aún sin entregar',
+        valueLabel: '$unitsPaidUndelivered uds.',
+        value: unitsPaidUndelivered.toDouble(),
+        color: const Color(0xFF3B82F6),
+      ),
+    ];
+
+    return _ProportionalBreakdownChart(
+      segments: segments,
+      total: total,
+      emptyMessage: 'Sin unidades registradas en este período.',
     );
   }
 }
 
-class _BarItem extends StatelessWidget {
-  const _BarItem({
+class _ChartSegment {
+  const _ChartSegment({
     required this.label,
     required this.valueLabel,
-    required this.ratio,
+    required this.value,
     required this.color,
   });
 
   final String label;
   final String valueLabel;
-  final double ratio;
+  final double value;
   final Color color;
+}
+
+class _ProportionalBreakdownChart extends StatelessWidget {
+  const _ProportionalBreakdownChart({
+    required this.segments,
+    required this.total,
+    required this.emptyMessage,
+  });
+
+  final List<_ChartSegment> segments;
+  final double total;
+  final String emptyMessage;
 
   @override
   Widget build(BuildContext context) {
     final tokens = H2oColors.of(context);
+    final activeSegments = segments.where((s) => s.value > 0).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.ink,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              valueLabel,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: tokens.ink,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 5),
+        // Barra apilada al 100% del total (resumen visual inmediato)
         ClipRRect(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(8),
           child: SizedBox(
-            height: 10,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final barWidth = ratio > 0
-                    ? math.max(8.0, constraints.maxWidth * ratio)
-                    : 0.0;
-                return Stack(
-                  children: [
-                    Container(
-                      width: constraints.maxWidth,
-                      color: tokens.neutralTint,
-                    ),
-                    Container(width: barWidth, color: color),
-                  ],
-                );
-              },
+            height: 14,
+            width: double.infinity,
+            child: activeSegments.isEmpty || total <= 0
+                ? Container(color: tokens.neutralTint)
+                : Row(
+                    children: [
+                      for (var i = 0; i < activeSegments.length; i++) ...[
+                        Expanded(
+                          flex: (activeSegments[i].value * 1000)
+                              .round()
+                              .clamp(1, 100000000),
+                          child: Container(color: activeSegments[i].color),
+                        ),
+                        if (i < activeSegments.length - 1)
+                          SizedBox(
+                            width: 2,
+                            child: ColoredBox(color: tokens.card),
+                          ),
+                      ],
+                    ],
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        if (total <= 0)
+          Text(
+            emptyMessage,
+            style: TextStyle(fontSize: 12.5, color: tokens.muted),
+          )
+        else
+          for (final seg in segments) ...[
+            _LegendRow(
+              segment: seg,
+              ratio: total > 0 ? (seg.value / total).clamp(0.0, 1.0) : 0.0,
             ),
+            const SizedBox(height: 8),
+          ],
+      ],
+    );
+  }
+}
+
+class _LegendRow extends StatelessWidget {
+  const _LegendRow({required this.segment, required this.ratio});
+
+  final _ChartSegment segment;
+  final double ratio;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final pct = (ratio * 100).round();
+    final isZero = segment.value <= 0;
+
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: isZero
+                ? segment.color.withValues(alpha: 0.35)
+                : segment.color,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            segment.label,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: isZero ? FontWeight.w500 : FontWeight.w600,
+              color: isZero ? tokens.muted : tokens.ink,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '$pct%',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: isZero ? tokens.muted : segment.color,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          segment.valueLabel,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: isZero ? FontWeight.w500 : FontWeight.w800,
+            color: isZero ? tokens.muted : tokens.ink,
           ),
         ),
       ],
