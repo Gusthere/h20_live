@@ -128,12 +128,17 @@ class AppState extends ChangeNotifier {
     _isLoading = false;
     notifyListeners();
 
-    if (fetchRateOnStartup &&
-        !_settings.isManualRateOverride &&
-        !hasRateFetchedToday) {
+    if (fetchRateOnStartup) {
       // Consulta solo 1 vez al día en segundo plano sin bloquear el arranque.
-      refreshExchangeRateFromApi();
+      checkDailyExchangeRateIfNeeded();
     }
+  }
+
+  /// Verifica si cambió el día local y actualiza la tasa BCV si no está en modo manual.
+  /// Se llama al iniciar y cada vez que la app vuelve a primer plano (`resumed`).
+  Future<void> checkDailyExchangeRateIfNeeded() async {
+    if (_settings.isManualRateOverride || hasRateFetchedToday) return;
+    await refreshExchangeRateFromApi();
   }
 
   Future<void> _reloadAll() async {

@@ -70,7 +70,9 @@ class AppSettings {
     this.roundingEnabled = true,
     this.roundingMultiple = 5,
     this.debtRatePolicy = DebtRatePolicy.currentRate,
+    this.cashToleranceEnabled = true,
     this.cashToleranceBs = 10.0,
+    this.floatingBubbleEnabled = false,
     this.pagoMovilBankCode = '',
     this.pagoMovilPhone = '',
     this.pagoMovilDocType = '',
@@ -110,8 +112,15 @@ class AppSettings {
   /// Política de cobro de fiados (monto histórico vs. tasa actual).
   final DebtRatePolicy debtRatePolicy;
 
-  /// Tolerancia permitida en pagos en efectivo Bs. (±10 Bs. por defecto).
+  /// Activa o desactiva el límite de faltante en pagos en efectivo Bs.
+  /// (Nunca bloquea si el cliente paga de más).
+  final bool cashToleranceEnabled;
+
+  /// Tolerancia máxima de faltante en efectivo Bs. (10 Bs. por defecto).
   final double cashToleranceBs;
+
+  /// Activa la burbuja flotante sobre otras apps para volver rápido al Mostrador.
+  final bool floatingBubbleEnabled;
 
   /// Código SUDEBAN de 4 dígitos del banco para Pago Móvil (ej. `0134`).
   final String pagoMovilBankCode;
@@ -163,7 +172,9 @@ class AppSettings {
     bool? roundingEnabled,
     int? roundingMultiple,
     DebtRatePolicy? debtRatePolicy,
+    bool? cashToleranceEnabled,
     double? cashToleranceBs,
+    bool? floatingBubbleEnabled,
     String? pagoMovilBankCode,
     String? pagoMovilPhone,
     String? pagoMovilDocType,
@@ -184,7 +195,10 @@ class AppSettings {
       roundingEnabled: roundingEnabled ?? this.roundingEnabled,
       roundingMultiple: roundingMultiple ?? this.roundingMultiple,
       debtRatePolicy: debtRatePolicy ?? this.debtRatePolicy,
+      cashToleranceEnabled: cashToleranceEnabled ?? this.cashToleranceEnabled,
       cashToleranceBs: cashToleranceBs ?? this.cashToleranceBs,
+      floatingBubbleEnabled:
+          floatingBubbleEnabled ?? this.floatingBubbleEnabled,
       pagoMovilBankCode: pagoMovilBankCode ?? this.pagoMovilBankCode,
       pagoMovilPhone: pagoMovilPhone ?? this.pagoMovilPhone,
       pagoMovilDocType: pagoMovilDocType ?? this.pagoMovilDocType,
@@ -209,7 +223,9 @@ class AppSettings {
     'rounding_enabled': roundingEnabled ? 1 : 0,
     'rounding_multiple': roundingMultiple,
     'debt_rate_policy': debtRatePolicy.code,
+    'cash_tolerance_enabled': cashToleranceEnabled ? 1 : 0,
     'cash_tolerance_bs': cashToleranceBs,
+    'floating_bubble_enabled': floatingBubbleEnabled ? 1 : 0,
     'pago_movil_bank_code': pagoMovilBankCode,
     'pago_movil_phone': pagoMovilPhone,
     'pago_movil_doc_type': pagoMovilDocType,
@@ -236,7 +252,10 @@ class AppSettings {
       debtRatePolicy: DebtRatePolicyX.fromCode(
         map['debt_rate_policy'] as String?,
       ),
+      cashToleranceEnabled: (map['cash_tolerance_enabled'] as int? ?? 1) == 1,
       cashToleranceBs: (map['cash_tolerance_bs'] as num?)?.toDouble() ?? 10.0,
+      floatingBubbleEnabled:
+          (map['floating_bubble_enabled'] as int? ?? 0) == 1,
       pagoMovilBankCode: (map['pago_movil_bank_code'] as String?) ?? '',
       pagoMovilPhone: (map['pago_movil_phone'] as String?) ?? '',
       pagoMovilDocType: (map['pago_movil_doc_type'] as String?) ?? '',

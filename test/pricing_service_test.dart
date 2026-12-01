@@ -3,6 +3,7 @@ import 'package:h20_live/models/app_settings.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
 import 'package:h20_live/services/pricing_service.dart';
+import 'package:h20_live/utils/number_formatting.dart';
 
 void main() {
   group('PricingService - catálogo y redondeo', () {
@@ -132,8 +133,11 @@ void main() {
       expect(PricingService.debtAmountBs(creditRefill, settings), 140.0);
     });
 
-    test('valida tolerancia de ±10 Bs. en efectivo', () {
-      const settings = AppSettings(cashToleranceBs: 10.0);
+    test('valida margen de faltante en efectivo, permite pago de más y desactivación', () {
+      const settings = AppSettings(
+        cashToleranceEnabled: true,
+        cashToleranceBs: 10.0,
+      );
       expect(
         PricingService.isWithinCashTolerance(
           expectedBs: 100.0,
@@ -142,10 +146,11 @@ void main() {
         ),
         isTrue,
       );
+      // Pagar de más siempre está permitido (incluso por encima de 10 Bs.)
       expect(
         PricingService.isWithinCashTolerance(
           expectedBs: 100.0,
-          receivedBs: 110.0,
+          receivedBs: 150.0,
           settings: settings,
         ),
         isTrue,
@@ -158,6 +163,28 @@ void main() {
         ),
         isFalse,
       );
+
+      // Si se desactiva el margen, permite cualquier monto >= 0
+      const disabled = AppSettings(cashToleranceEnabled: false);
+      expect(
+        PricingService.isWithinCashTolerance(
+          expectedBs: 100.0,
+          receivedBs: 50.0,
+          settings: disabled,
+        ),
+        isTrue,
+      );
+    });
+
+    test('NumberFormatting formatea y parsea miles con punto y decimales con coma', () {
+      expect(NumberFormatting.formatInput(9000, maxDecimals: 0), '9.000');
+      expect(
+        NumberFormatting.formatInput(1250.5, fixedDecimals: true),
+        '1.250,50',
+      );
+      expect(NumberFormatting.parseDouble('9.000'), 9000.0);
+      expect(NumberFormatting.parseDouble('1.250,50'), 1250.5);
+      expect(NumberFormatting.parseDouble('0,70'), 0.7);
     });
   });
 }

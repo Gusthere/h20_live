@@ -11,7 +11,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 4;
+  static const _dbVersion = 5;
 
   Database? _db;
 
@@ -45,7 +45,9 @@ class SqliteAppRepository implements AppRepository {
             rounding_enabled INTEGER NOT NULL,
             rounding_multiple INTEGER NOT NULL,
             debt_rate_policy TEXT NOT NULL,
+            cash_tolerance_enabled INTEGER NOT NULL DEFAULT 1,
             cash_tolerance_bs REAL NOT NULL,
+            floating_bubble_enabled INTEGER NOT NULL DEFAULT 0,
             pago_movil_bank_code TEXT NOT NULL,
             pago_movil_phone TEXT NOT NULL,
             pago_movil_doc_type TEXT NOT NULL,
@@ -197,6 +199,14 @@ class SqliteAppRepository implements AppRepository {
           ''');
           await db.execute('DROP TABLE settings');
           await db.execute('ALTER TABLE settings_v4 RENAME TO settings');
+        }
+        if (oldVersion < 5) {
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN cash_tolerance_enabled INTEGER NOT NULL DEFAULT 1',
+          );
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN floating_bubble_enabled INTEGER NOT NULL DEFAULT 0',
+          );
         }
       },
     );

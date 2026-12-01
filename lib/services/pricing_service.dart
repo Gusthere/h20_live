@@ -79,13 +79,19 @@ class PricingService {
     return amountUsd * exchangeRateBs;
   }
 
-  /// Verifica si la diferencia de efectivo recibido está dentro de la tolerancia (±10 Bs. por defecto).
+  /// Verifica si el monto recibido en efectivo es aceptable:
+  /// - Si el margen está desactivado (`!cashToleranceEnabled`), acepta cualquier monto > 0.
+  /// - Si pagan igual o de más (`receivedBs >= expectedBs`), siempre es válido.
+  /// - Si falta dinero, valida que el faltante no exceda `cashToleranceBs`.
   static bool isWithinCashTolerance({
     required double expectedBs,
     required double receivedBs,
     required AppSettings settings,
   }) {
-    return (receivedBs - expectedBs).abs() <= settings.cashToleranceBs + 1e-6;
+    if (receivedBs < 0) return false;
+    if (!settings.cashToleranceEnabled) return true;
+    if (receivedBs >= expectedBs - 1e-6) return true;
+    return (expectedBs - receivedBs) <= settings.cashToleranceBs + 1e-6;
   }
 
   static String formatBs(double amount) => '${_bsFormatter.format(amount)} Bs.';
