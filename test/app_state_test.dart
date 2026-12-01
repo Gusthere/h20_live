@@ -4,6 +4,7 @@ import 'package:h20_live/data/in_memory_repository.dart';
 import 'package:h20_live/models/app_settings.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
+import 'package:h20_live/models/tank.dart';
 import 'package:h20_live/services/exchange_rate_service.dart';
 import 'package:h20_live/services/media_service.dart';
 import 'package:h20_live/services/whatsapp_service.dart';
@@ -219,6 +220,104 @@ void main() {
 
       await state.setThemePreference(AppThemePreference.dark);
       expect(state.settings.themePreference, AppThemePreference.dark);
+    });
+
+    test('descuenta Agua Filtrada automáticamente en ventas y entregas diferidas', () async {
+      final initialFiltered = state.filteredTank.currentLiters; // 800 L
+      final cliente = await state.upsertCustomer(name: 'Pedro');
+
+      // 1. Venta inmediata: 2 recargas 20 L (40 L + 1 L merma) + 1 botella 1 L (1 L + 0 merma) = 42 L
+      await state.registerSale(
+        lines: const [
+          DraftOrderLine(product: ProductType.refill20L, quantity: 2),
+          DraftOrderLine(product: ProductType.bottle1L, quantity: 1),
+        ],
+        paymentInputs: const [
+          DraftPaymentInput(
+            method: PaymentMethod.cashBs,
+            expectedBs: 140,
+            receivedBs: 140,
+          ),
+        ],
+      );
+
+      expect(state.filteredTank.currentLiters, closeTo(initialFiltered - 42.0, 1e-6));
+      expect(state.tankLogs.first.movementType, TankMovementType.saleDeduction);
+      expect(state.tankLogs.first.wasteLiters, closeTo(1.0, 1e-6));
+
+      // 2. Estado diferido (pagado pero envase por traer): NO descuenta al crear, SÍ al entregar.
+      final beforeDeferred = state.filteredTank.currentLiters;
+      await state.registerSale(
+        customerId: cliente.id,
+        lines: const [
+          DraftOrderLine(
+            product: ProductType.refill20L,
+            quantity: 1,
+            status: OrderItemStatus.paidJugToBring,
+          ),
+        ],
+        paymentInputs: const [
+          DraftPaymentInput(
+            method: PaymentMethod.cashBs,
+            expectedBs: 45,
+            receivedBs: 45,
+          ),
+        ],
+      );
+      expect(state.filteredTank.currentLiters, closeTo(beforeDeferred, 1e-6));
+
+      final pendingItem = state.allPendingDeliveryItems.first;
+      await state.markItemDelivered(pendingItem.id);
+      expect(state.filteredTank.currentLiters, closeTo(beforeDeferred - 20.5, 1e-6));
+    });
+
+    test('recarga Cruda, transfiere 1:1 a Filtrada y calibra/mide por foto', () async {
+      await state.adjustTankLevel(
+        tankId: TankId.rawWater,
+        targetLiters: 400,
+        movementType: TankMovementType.manualAdjust,
+      );
+      await state.adjustTankLevel(
+        tankId: TankId.filteredWater,
+        targetLiters: 500,
+        movementType: TankMovementType.manualAdjust,
+      );
+
+      final added = await state.registerRawTankRefill(liters: 300, notes: 'Cisterna');
+      expect(added, closeTo(300, 1e-6));
+      expect(state.rawTank.currentLiters, closeTo(700, 1e-6));
+
+      final moved = await state.transferRawToFiltered(liters: 250);
+      expect(moved, closeTo(250, 1e-6));
+      expect(state.rawTank.currentLiters, closeTo(450, 1e-6));
+      expect(state.filteredTank.currentLiters, closeTo(750, 1e-6));
+
+      await state.saveTankPhotoCalibration(
+        tankId: TankId.filteredWater,
+        isFullPoint: false,
+        radiusNormalized: 0.25,
+      );
+      await state.saveTankPhotoCalibration(
+        tankId: TankId.filteredWater,
+        isFullPoint: true,
+        radiusNormalized: 0.50,
+      );
+      expect(state.filteredTank.isPhotoCalibrated, isTrue);
+      expect(state.rawTank.isPhotoCalibrated, isTrue);
+
+      await state.applyPhotoMeasurement(
+        tankId: TankId.filteredWater,
+        detectedPercent: 50.0,
+        radiusNormalized: 0.333,
+      );
+      expect(state.filteredTank.currentLiters, closeTo(500.0, 1e-6));
+      expect(state.tankLogs.first.movementType, TankMovementType.photoAudit);
+
+      await state.clearTankPhotoCalibration();
+      expect(state.filteredTank.isPhotoCalibrated, isFalse);
+      expect(state.rawTank.isPhotoCalibrated, isFalse);
+      expect(state.filteredTank.calibRMin, isNull);
+      expect(state.filteredTank.calibRMax, isNull);
     });
   });
 }

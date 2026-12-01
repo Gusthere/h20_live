@@ -111,6 +111,8 @@ void main() {
       250,
       scrollable: listScrollable,
     );
+    await tester.drag(listScrollable, const Offset(0, -180));
+    await tester.pumpAndSettle();
     await tester.tap(bankDropdown);
     await tester.pumpAndSettle();
     await tester.tap(find.text('(0134) - Banesco').last);
