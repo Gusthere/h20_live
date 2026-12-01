@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
+import '../services/floating_bubble_service.dart';
+import '../utils/number_formatting.dart';
 import '../widgets/h2o_logo_icon.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
@@ -19,13 +21,47 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 1; // Inicia directo en Mostrador (POS) para agilidad.
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    FloatingBubbleService.setOpenPosHandler(() {
+      if (!mounted) return;
+      // Cierra cualquier pantalla encima (ej. Configuración) y lleva directo a Mostrador.
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      setState(() => _selectedIndex = 1);
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FloatingBubbleService.hideBubble();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      FloatingBubbleService.hideBubble();
+      widget.appState.checkDailyExchangeRateIfNeeded();
+    } else if (state == AppLifecycleState.paused) {
+      if (widget.appState.settings.floatingBubbleEnabled) {
+        FloatingBubbleService.showBubble();
+      }
+    }
+  }
 
   Future<void> _showQuickRateDialog() async {
     final settings = widget.appState.settings;
     final ctrl = TextEditingController(
-      text: settings.exchangeRateBs.toStringAsFixed(2),
+      text: NumberFormatting.formatInput(
+        settings.exchangeRateBs,
+        fixedDecimals: true,
+      ),
     );
 
     final action = await showDialog<String>(
@@ -46,6 +82,7 @@ class _HomeShellState extends State<HomeShell> {
             TextField(
               controller: ctrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: const [ThousandsSeparatorInputFormatter()],
               decoration: const InputDecoration(
                 labelText: 'Tasa manual (Bs. por 1 USD)',
                 border: OutlineInputBorder(),
@@ -72,7 +109,7 @@ class _HomeShellState extends State<HomeShell> {
         forceFetch: true,
       );
     } else if (action == 'manual') {
-      final parsed = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
+      final parsed = NumberFormatting.parseDouble(ctrl.text);
       if (parsed != null && parsed > 0) {
         await widget.appState.setManualExchangeRate(parsed);
       }
@@ -152,7 +189,7 @@ class _HomeShellState extends State<HomeShell> {
                           color: tokens.primary,
                         ),
                   label: Text(
-                    '${settings.exchangeRateBs.toStringAsFixed(2)} Bs.',
+                    '${NumberFormatting.formatInput(settings.exchangeRateBs, fixedDecimals: true)} Bs.',
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 12,
