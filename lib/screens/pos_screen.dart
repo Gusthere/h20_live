@@ -8,6 +8,7 @@ import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/product.dart';
 import '../services/pricing_service.dart';
+import '../utils/number_formatting.dart';
 import '../widgets/customer_autocomplete.dart';
 import '../widgets/pago_movil_modal.dart';
 
@@ -582,6 +583,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   // Controles colapsables para mantener el modal limpio en ventas rápidas
   bool _showCustomerPicker = false;
   bool _showCashAdjustment = false;
+  bool _specialStatesExpanded = false;
+  bool _advancedPaymentExpanded = false;
 
   // Tolerancia de efectivo (monto real recibido editable)
   final TextEditingController _cashReceivedController = TextEditingController();
@@ -650,15 +653,30 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   void _syncDefaultReceivedFields() {
     if (!_customCashEdited) {
-      _cashReceivedController.text = _consolidatedTotalBs.toStringAsFixed(
-        _consolidatedTotalBs == _consolidatedTotalBs.roundToDouble() ? 0 : 2,
+      _cashReceivedController.text = NumberFormatting.formatInput(
+        _consolidatedTotalBs,
       );
     }
     final usdEq = PricingService.bsToUsd(
       _consolidatedTotalBs,
       widget.appState.settings.exchangeRateBs,
     );
-    _usdReceivedController.text = usdEq.toStringAsFixed(2);
+    _usdReceivedController.text = NumberFormatting.formatInput(
+      usdEq,
+      fixedDecimals: true,
+    );
+  }
+
+  void _stepCashReceived(double deltaBs) {
+    final current =
+        NumberFormatting.parseDouble(_cashReceivedController.text) ??
+        _consolidatedTotalBs;
+    final next = (current + deltaBs).clamp(0.0, 999999999.0);
+    setState(() {
+      _customCashEdited = true;
+      _errorMessage = null;
+      _cashReceivedController.text = NumberFormatting.formatInput(next);
+    });
   }
 
   void _onCustomerSelected(Customer? customer) {
@@ -715,11 +733,15 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         _splitRows.addAll([
           _SplitRow(
             method: PaymentMethod.cashBs,
-            controller: TextEditingController(text: half.toStringAsFixed(0)),
+            controller: TextEditingController(
+              text: NumberFormatting.formatInput(half, maxDecimals: 0),
+            ),
           ),
           _SplitRow(
             method: PaymentMethod.pagoMovil,
-            controller: TextEditingController(text: rest.toStringAsFixed(0)),
+            controller: TextEditingController(
+              text: NumberFormatting.formatInput(rest, maxDecimals: 0),
+            ),
           ),
         ]);
       }
@@ -746,8 +768,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
       if (_useSplitPayments) {
         var coveredBs = 0.0;
         for (final row in _splitRows) {
-          final rawVal =
-              double.tryParse(row.controller.text.replaceAll(',', '.')) ?? 0.0;
+          final rawVal = NumberFormatting.parseDouble(row.controller.text) ?? 0.0;
           if (rawVal <= 0) continue;
           if (row.method == PaymentMethod.cashUsd) {
             final bsVal = PricingService.usdToBs(
@@ -775,11 +796,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
           }
         }
         final hasCash = payments.any((p) => p.method == PaymentMethod.cashBs);
-        final diff = (coveredBs - totalDueBs).abs();
-        final maxDiff = hasCash
-            ? widget.appState.settings.cashToleranceBs
-            : 0.5;
-        if (diff > maxDiff + 1e-6) {
+        final isValidTotal = hasCash
+            ? PricingService.isWithinCashTolerance(
+                expectedBs: totalDueBs,
+                receivedBs: coveredBs,
+                settings: widget.appState.settings,
+              )
+            : (coveredBs - totalDueBs).abs() <= 0.5 + 1e-6;
+        if (!isValidTotal) {
           setState(
             () => _errorMessage =
                 'La suma de pagos (${PricingService.formatBs(coveredBs)}) '
@@ -789,10 +813,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         }
       } else if (_primaryMethod == PaymentMethod.cashUsd) {
         final usdVal =
-            double.tryParse(
-              _usdReceivedController.text.replaceAll(',', '.'),
-            ) ??
-            0.0;
+            NumberFormatting.parseDouble(_usdReceivedController.text) ?? 0.0;
         if (usdVal <= 0) {
           setState(() => _errorMessage = 'Ingresa un monto válido en USD.');
           return;
@@ -810,9 +831,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         );
       } else if (_primaryMethod == PaymentMethod.cashBs) {
         final receivedBs = _showCashAdjustment
-            ? (double.tryParse(
-                    _cashReceivedController.text.replaceAll(',', '.'),
-                  ) ??
+            ? (NumberFormatting.parseDouble(_cashReceivedController.text) ??
                   totalDueBs)
             : totalDueBs;
         if (!PricingService.isWithinCashTolerance(
@@ -822,8 +841,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         )) {
           setState(
             () => _errorMessage =
-                'El monto recibido en efectivo excede la tolerancia configurada '
-                '(±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.).',
+                'El faltante en efectivo excede el margen configurado '
+                '(hasta ${NumberFormatting.formatInput(widget.appState.settings.cashToleranceBs, maxDecimals: 0)} Bs.).',
           );
           return;
         }
@@ -1023,93 +1042,147 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     const SizedBox(height: 12),
                   ],
 
-                  // 2. Chips rápidos en una misma fila (sin saltos bruscos de vista)
+                  // 2. Acciones rápidas 50/50 en una misma fila (sin saltos bruscos de vista)
                   if (!showCustomerField ||
                       (totalDueBs > 0 &&
                           !_useSplitPayments &&
                           _primaryMethod == PaymentMethod.cashBs &&
                           !_showCashAdjustment)) ...[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                    Row(
                       children: [
                         if (!showCustomerField)
-                          ActionChip(
-                            key: const Key('chip_add_customer'),
-                            avatar: Icon(
-                              Icons.person_add_alt_1_outlined,
-                              size: 16,
-                              color: tokens.primary,
-                            ),
-                            label: Text(
-                              'Asociar cliente',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.ink,
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('chip_add_customer'),
+                              onPressed: () {
+                                setState(() => _showCustomerPicker = true);
+                              },
+                              icon: Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 17,
+                                color: tokens.primary,
+                              ),
+                              label: Text(
+                                'Asociar cliente',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.ink,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 40),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
                               ),
                             ),
-                            onPressed: () {
-                              setState(() => _showCustomerPicker = true);
-                            },
                           ),
+                        if (!showCustomerField &&
+                            totalDueBs > 0 &&
+                            !_useSplitPayments &&
+                            _primaryMethod == PaymentMethod.cashBs &&
+                            !_showCashAdjustment)
+                          const SizedBox(width: 8),
                         if (totalDueBs > 0 &&
                             !_useSplitPayments &&
                             _primaryMethod == PaymentMethod.cashBs &&
                             !_showCashAdjustment)
-                          ActionChip(
-                            key: const Key('chip_cash_tolerance'),
-                            avatar: Icon(
-                              Icons.tune_rounded,
-                              size: 16,
-                              color: tokens.muted,
-                            ),
-                            label: Text(
-                              'Sencillo (±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.ink,
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('chip_cash_tolerance'),
+                              onPressed: () {
+                                setState(() => _showCashAdjustment = true);
+                              },
+                              icon: Icon(
+                                Icons.tune_rounded,
+                                size: 17,
+                                color: tokens.muted,
+                              ),
+                              label: Text(
+                                widget.appState.settings.cashToleranceEnabled
+                                    ? 'Sencillo'
+                                    : 'Editar monto',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.ink,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 40),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
                               ),
                             ),
-                            onPressed: () {
-                              setState(() => _showCashAdjustment = true);
-                            },
                           ),
                       ],
                     ),
                   ],
 
-                  // Campo de sencillo expandido (solo si el operador toca el chip)
+                  // Campo de efectivo expandido con botones rápidos -10 / +10
                   if (totalDueBs > 0 &&
                       !_useSplitPayments &&
                       _primaryMethod == PaymentMethod.cashBs &&
                       _showCashAdjustment) ...[
                     const SizedBox(height: 10),
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
+                        OutlinedButton(
+                          key: const Key('btn_cash_minus_10'),
+                          onPressed: () => _stepCashReceived(-10),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: const Text(
+                            '-10',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: TextField(
+                            key: const Key('field_cash_received'),
                             controller: _cashReceivedController,
                             keyboardType:
                                 const TextInputType.numberWithOptions(
                                   decimal: true,
                                 ),
+                            inputFormatters: const [
+                              ThousandsSeparatorInputFormatter(),
+                            ],
                             onChanged: (_) {
                               _customCashEdited = true;
                               if (_errorMessage != null) {
                                 setState(() => _errorMessage = null);
                               }
                             },
-                            decoration: InputDecoration(
-                              labelText:
-                                  'Efectivo recibido (±${widget.appState.settings.cashToleranceBs.toStringAsFixed(0)} Bs.)',
+                            decoration: const InputDecoration(
+                              labelText: 'Efectivo recibido',
                               suffixText: 'Bs.',
                             ),
                           ),
                         ),
                         const SizedBox(width: 6),
+                        OutlinedButton(
+                          key: const Key('btn_cash_plus_10'),
+                          onPressed: () => _stepCashReceived(10),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: const Text(
+                            '+10',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
                         IconButton(
                           tooltip: 'Usar monto exacto',
                           onPressed: () {
@@ -1232,7 +1305,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
                     // 3. Opciones Avanzadas Colapsables (§2.3, §2.4, §3.2)
                     Card(
+                      key: const ValueKey('card_special_states'),
                       child: ExpansionTile(
+                        key: const ValueKey('tile_special_states'),
+                        initiallyExpanded: _specialStatesExpanded,
+                        onExpansionChanged: (v) => _specialStatesExpanded = v,
                         shape: const Border(),
                         collapsedShape: const Border(),
                         dense: true,
@@ -1295,7 +1372,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     const SizedBox(height: 8),
 
                     Card(
+                      key: const ValueKey('card_advanced_payment'),
                       child: ExpansionTile(
+                        key: const ValueKey('tile_advanced_payment'),
+                        initiallyExpanded: _advancedPaymentExpanded,
+                        onExpansionChanged: (v) => _advancedPaymentExpanded = v,
                         shape: const Border(),
                         collapsedShape: const Border(),
                         dense: true,
@@ -1349,6 +1430,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                     const TextInputType.numberWithOptions(
                                       decimal: true,
                                     ),
+                                inputFormatters: const [
+                                  ThousandsSeparatorInputFormatter(),
+                                ],
                                 decoration: const InputDecoration(
                                   labelText: 'Monto recibido en USD',
                                   prefixText: '\$ ',
@@ -1399,6 +1483,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                             const TextInputType.numberWithOptions(
                                               decimal: true,
                                             ),
+                                        inputFormatters: const [
+                                          ThousandsSeparatorInputFormatter(),
+                                        ],
                                         decoration: InputDecoration(
                                           suffixText: _splitRows[i].method.isUsd
                                               ? 'USD'

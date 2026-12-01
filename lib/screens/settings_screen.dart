@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
 import '../models/app_settings.dart';
 import '../models/venezuelan_banks.dart';
+import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
+import '../utils/number_formatting.dart';
 
 /// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
 /// con soporte completo para modo claro y oscuro.
@@ -37,6 +40,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late PagoMovilDocType _selectedDocType;
   late bool _isManualRate;
   late bool _roundingEnabled;
+  late bool _cashToleranceEnabled;
+  late bool _floatingBubbleEnabled;
   late DebtRatePolicy _debtRatePolicy;
   late AppThemePreference _themePreference;
   bool _isProcessingQr = false;
@@ -46,25 +51,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     final s = widget.appState.settings;
     _base20LUsdCtrl = TextEditingController(
-      text: s.baseRefill20LUsd.toStringAsFixed(2),
+      text: NumberFormatting.formatInput(
+        s.baseRefill20LUsd,
+        fixedDecimals: true,
+      ),
     );
     _bottle1LBsCtrl = TextEditingController(
-      text: s.bottle1LBs.toStringAsFixed(0),
+      text: NumberFormatting.formatInput(s.bottle1LBs, maxDecimals: 0),
     );
     _jugWithRefillCtrl = TextEditingController(
-      text: s.jugWithRefill20LBs.toStringAsFixed(0),
+      text: NumberFormatting.formatInput(
+        s.jugWithRefill20LBs,
+        maxDecimals: 0,
+      ),
     );
     _jugOnlyCtrl = TextEditingController(
-      text: s.jugOnly20LBs.toStringAsFixed(0),
+      text: NumberFormatting.formatInput(s.jugOnly20LBs, maxDecimals: 0),
     );
     _exchangeRateCtrl = TextEditingController(
-      text: s.exchangeRateBs.toStringAsFixed(2),
+      text: NumberFormatting.formatInput(
+        s.exchangeRateBs,
+        fixedDecimals: true,
+      ),
     );
     _roundingMultCtrl = TextEditingController(
-      text: s.roundingMultiple.toString(),
+      text: NumberFormatting.formatInput(
+        s.roundingMultiple.toDouble(),
+        maxDecimals: 0,
+      ),
     );
     _cashToleranceCtrl = TextEditingController(
-      text: s.cashToleranceBs.toStringAsFixed(0),
+      text: NumberFormatting.formatInput(s.cashToleranceBs, maxDecimals: 0),
     );
     _phoneCtrl = TextEditingController(text: s.pagoMovilPhone);
     _idNumberCtrl = TextEditingController(text: s.pagoMovilIdNumber);
@@ -75,6 +92,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         PagoMovilDocType.fromCode(s.pagoMovilDocType) ?? PagoMovilDocType.v;
     _isManualRate = s.isManualRateOverride;
     _roundingEnabled = s.roundingEnabled;
+    _cashToleranceEnabled = s.cashToleranceEnabled;
+    _floatingBubbleEnabled = s.floatingBubbleEnabled;
     _debtRatePolicy = s.debtRatePolicy;
     _themePreference = s.themePreference;
   }
@@ -93,8 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  double? _tryParseDouble(String? raw) =>
-      double.tryParse((raw ?? '').trim().replaceAll(',', '.'));
+  double? _tryParseDouble(String? raw) => NumberFormatting.parseDouble(raw);
 
   String? _validatePositiveDouble(String? value, String label) {
     final parsed = _tryParseDouble(value);
@@ -111,10 +129,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   String? _validateRoundingMultiple(String? value) {
-    final parsed = int.tryParse((value ?? '').trim());
+    final parsed = NumberFormatting.parseInt(value);
     if (parsed == null) return 'Entero inválido';
-    if (parsed < 1 || parsed > 1000) return 'Entre 1 y 1000';
+    if (parsed < 1 || parsed > 1000) return 'Entre 1 y 1.000';
     return null;
+  }
+
+  Future<void> _toggleFloatingBubble(bool enabled) async {
+    if (enabled) {
+      final hasPerm = await FloatingBubbleService.hasPermission();
+      if (!hasPerm) {
+        await FloatingBubbleService.requestPermission();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Activa el permiso "Mostrar sobre otras aplicaciones" para H2O Live.',
+              ),
+            ),
+          );
+        }
+      }
+    } else {
+      await FloatingBubbleService.hideBubble();
+    }
+
+    if (!mounted) return;
+    setState(() => _floatingBubbleEnabled = enabled);
+    await widget.appState.updateSettings(
+      widget.appState.settings.copyWith(floatingBubbleEnabled: enabled),
+    );
   }
 
   Future<void> _saveAll() async {
@@ -141,10 +185,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       isManualRateOverride: _isManualRate,
       roundingEnabled: _roundingEnabled,
       roundingMultiple: _roundingEnabled
-          ? int.parse(_roundingMultCtrl.text.trim())
+          ? NumberFormatting.parseInt(_roundingMultCtrl.text)!
           : current.roundingMultiple,
       debtRatePolicy: _debtRatePolicy,
-      cashToleranceBs: _tryParseDouble(_cashToleranceCtrl.text)!,
+      cashToleranceEnabled: _cashToleranceEnabled,
+      cashToleranceBs: _cashToleranceEnabled
+          ? _tryParseDouble(_cashToleranceCtrl.text)!
+          : current.cashToleranceBs,
+      floatingBubbleEnabled: _floatingBubbleEnabled,
       pagoMovilBankCode: _selectedBankCode,
       pagoMovilPhone: _phoneCtrl.text.trim(),
       pagoMovilDocType: cleanIdNumber.isEmpty ? '' : _selectedDocType.code,
@@ -176,8 +224,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() {
       _isManualRate = widget.appState.settings.isManualRateOverride;
-      _exchangeRateCtrl.text = widget.appState.settings.exchangeRateBs
-          .toStringAsFixed(2);
+      _exchangeRateCtrl.text = NumberFormatting.formatInput(
+        widget.appState.settings.exchangeRateBs,
+        fixedDecimals: true,
+      );
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -232,40 +282,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
-            // 0. Apariencia (Sistema / Claro / Oscuro)
+            // 0. Apariencia y Acceso Rápido (Sistema / Claro / Oscuro + Burbuja flotante)
             _SettingsCard(
               icon: Icons.palette_outlined,
-              title: 'Apariencia',
+              title: 'Apariencia y acceso rápido',
               subtitle: 'Se aplica y guarda al instante',
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<AppThemePreference>(
-                  key: const Key('segmented_theme_mode'),
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: AppThemePreference.system,
-                      label: Text('Sistema', maxLines: 1),
-                      icon: Icon(Icons.brightness_auto_rounded, size: 17),
+              child: Column(
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<AppThemePreference>(
+                      key: const Key('segmented_theme_mode'),
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(
+                          value: AppThemePreference.system,
+                          label: Text('Sistema', maxLines: 1),
+                          icon: Icon(Icons.brightness_auto_rounded, size: 17),
+                        ),
+                        ButtonSegment(
+                          value: AppThemePreference.light,
+                          label: Text('Claro', maxLines: 1),
+                          icon: Icon(Icons.light_mode_outlined, size: 17),
+                        ),
+                        ButtonSegment(
+                          value: AppThemePreference.dark,
+                          label: Text('Oscuro', maxLines: 1),
+                          icon: Icon(Icons.dark_mode_outlined, size: 17),
+                        ),
+                      ],
+                      selected: {_themePreference},
+                      onSelectionChanged: (selected) {
+                        final next = selected.first;
+                        setState(() => _themePreference = next);
+                        widget.appState.setThemePreference(next);
+                      },
                     ),
-                    ButtonSegment(
-                      value: AppThemePreference.light,
-                      label: Text('Claro', maxLines: 1),
-                      icon: Icon(Icons.light_mode_outlined, size: 17),
-                    ),
-                    ButtonSegment(
-                      value: AppThemePreference.dark,
-                      label: Text('Oscuro', maxLines: 1),
-                      icon: Icon(Icons.dark_mode_outlined, size: 17),
-                    ),
-                  ],
-                  selected: {_themePreference},
-                  onSelectionChanged: (selected) {
-                    final next = selected.first;
-                    setState(() => _themePreference = next);
-                    widget.appState.setThemePreference(next);
-                  },
-                ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Divider(),
+                  ),
+                  _CleanSwitchRow(
+                    title: 'Burbuja flotante de mostrador',
+                    subtitle:
+                        'Flota sobre otras apps al salir para volver rápido a Vender',
+                    value: _floatingBubbleEnabled,
+                    onChanged: _toggleFloatingBubble,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 14),
@@ -274,7 +339,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SettingsCard(
               icon: Icons.currency_exchange_rounded,
               title: 'Tasa de cambio',
-              subtitle: 'BCV automático con respaldo manual offline',
+              subtitle: widget.appState.settings.rateUpdatedAt != null
+                  ? 'Última actualización: ${DateFormat('dd/MM/yyyy HH:mm').format(widget.appState.settings.rateUpdatedAt!)}'
+                  : 'BCV automático con respaldo manual offline',
               child: Column(
                 children: [
                   Row(
@@ -286,6 +353,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
                           validator: (v) =>
                               _validatePositiveDouble(v, 'La tasa'),
                           onChanged: (_) {
@@ -340,6 +410,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
                           validator: (v) =>
                               _validatePositiveDouble(v, 'Recarga 20 L'),
                           decoration: const InputDecoration(
@@ -355,6 +428,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
                           validator: (v) =>
                               _validateNonNegativeDouble(v, 'Botella 1 L'),
                           decoration: const InputDecoration(
@@ -375,6 +451,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
                           validator: (v) => _validateNonNegativeDouble(
                             v,
                             'Envase + Recarga',
@@ -392,6 +471,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
+                          inputFormatters: const [
+                            ThousandsSeparatorInputFormatter(),
+                          ],
                           validator: (v) =>
                               _validateNonNegativeDouble(v, 'Solo Envase'),
                           decoration: const InputDecoration(
@@ -421,43 +503,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: _roundingEnabled,
                     onChanged: (v) => setState(() => _roundingEnabled = v),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_roundingEnabled) ...[
-                        Expanded(
-                          child: TextFormField(
-                            controller: _roundingMultCtrl,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            validator: _validateRoundingMultiple,
-                            decoration: const InputDecoration(
-                              labelText: 'Múltiplo',
-                              suffixText: 'Bs.',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
+                  if (_roundingEnabled) ...[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _roundingMultCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(allowDecimal: false),
                       ],
-                      Expanded(
-                        child: TextFormField(
-                          controller: _cashToleranceCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          validator: (v) =>
-                              _validateNonNegativeDouble(v, 'Tolerancia'),
-                          decoration: const InputDecoration(
-                            labelText: 'Tolerancia efectivo (±)',
-                            suffixText: 'Bs.',
-                          ),
-                        ),
+                      validator: _validateRoundingMultiple,
+                      decoration: const InputDecoration(
+                        labelText: 'Múltiplo de redondeo',
+                        suffixText: 'Bs.',
                       ),
-                    ],
+                    ),
+                  ],
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Divider(),
                   ),
+                  _CleanSwitchRow(
+                    title: 'Limitar faltante en efectivo',
+                    subtitle: 'Si pagan de más siempre se permite',
+                    value: _cashToleranceEnabled,
+                    onChanged: (v) =>
+                        setState(() => _cashToleranceEnabled = v),
+                  ),
+                  if (_cashToleranceEnabled) ...[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _cashToleranceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: const [
+                        ThousandsSeparatorInputFormatter(),
+                      ],
+                      validator: (v) =>
+                          _validateNonNegativeDouble(v, 'Margen de faltante'),
+                      decoration: const InputDecoration(
+                        labelText: 'Margen máximo de faltante',
+                        suffixText: 'Bs.',
+                      ),
+                    ),
+                  ],
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),
                     child: Divider(),
