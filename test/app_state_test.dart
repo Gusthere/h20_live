@@ -210,6 +210,14 @@ void main() {
         includePagoMovil: false,
       );
       expect(withoutPm, isNot(contains('(0134) - Banesco')));
+
+      final readyMsg = WhatsAppService.buildJugReadyForPickupMessage(
+        customer: ana,
+        item: debts.first,
+      );
+      expect(readyMsg, contains('Ana Gómez'));
+      expect(readyMsg, contains('2 botellones'));
+      expect(readyMsg, contains('listos'));
     });
 
     test('solo consulta tasa 1 vez al día y guarda preferencia de tema', () async {
@@ -318,6 +326,116 @@ void main() {
       expect(state.rawTank.isPhotoCalibrated, isFalse);
       expect(state.filteredTank.calibRMin, isNull);
       expect(state.filteredTank.calibRMax, isNull);
+    });
+
+    test('reagrupa botellones, entrega parcial con reemplazo de foto y elimina deuda devolviendo agua', () async {
+      final cliente = await state.upsertCustomer(name: 'Luisa');
+      final initialWater = state.filteredTank.currentLiters;
+
+      // 1. Deja 7 botellones pagados vacíos en el local (no descuenta agua aún).
+      await state.registerSale(
+        customerId: cliente.id,
+        lines: const [
+          DraftOrderLine(
+            product: ProductType.refill20L,
+            quantity: 7,
+            status: OrderItemStatus.paidJugAtStore,
+            jugIsFilled: false,
+            photoPath: '/tmp/old_7.jpg',
+          ),
+        ],
+        paymentInputs: const [
+          DraftPaymentInput(
+            method: PaymentMethod.cashBs,
+            expectedBs: 315,
+            receivedBs: 315,
+          ),
+        ],
+      );
+      expect(state.filteredTank.currentLiters, closeTo(initialWater, 1e-6));
+
+      // Reagrupar 7 -> [3, 3, 1] y luego fusionar 2 grupos (3 + 1 -> 4)
+      final originalId = state.allPendingDeliveryItems.first.id;
+      await state.splitOrderItem(itemId: originalId, groupQuantities: [3, 3, 1]);
+      final qtys = state.allPendingDeliveryItems.map((i) => i.quantity).toList()..sort();
+      expect(qtys, [1, 3, 3]);
+
+      final oneUnitItem = state.allPendingDeliveryItems.firstWhere((i) => i.quantity == 1);
+      final otherThreeItem = state.allPendingDeliveryItems.firstWhere(
+        (i) => i.id != originalId && i.quantity == 3,
+      );
+      await state.mergeOrderItems(
+        primaryItemId: otherThreeItem.id,
+        mergeItemIds: [oneUnitItem.id],
+      );
+      final mergedQtys = state.allPendingDeliveryItems.map((i) => i.quantity).toList()..sort();
+      expect(mergedQtys, [3, 4]);
+
+      // Entrega parcial de 2 uds. del grupo original (que tiene foto '/tmp/old_7.jpg') con nueva foto.
+      await state.deliverOrderItemPartial(
+        itemId: originalId,
+        deliveredQuantity: 2,
+        newRemainingPhotoPath: '/tmp/new_1.jpg',
+      );
+      expect(fakeMedia.deletedPhotos, contains('/tmp/old_7.jpg'));
+      // Descontó solo 2 recargas (41 L con merma 500 ml c/u)
+      expect(state.filteredTank.currentLiters, closeTo(initialWater - 41.0, 1e-6));
+
+      // 2. Fiado por error -> eliminar devuelve el agua al Tanque 2.
+      final beforeErrorDebt = state.filteredTank.currentLiters;
+      await state.registerSale(
+        customerId: cliente.id,
+        lines: const [
+          DraftOrderLine(
+            product: ProductType.refill20L,
+            quantity: 1,
+            status: OrderItemStatus.credit,
+          ),
+        ],
+        paymentInputs: const [],
+      );
+      expect(state.filteredTank.currentLiters, closeTo(beforeErrorDebt - 20.5, 1e-6));
+
+      final debtId = state.allPendingDebtItems.first.id;
+      await state.deletePendingDebtItem(debtId);
+      expect(state.allPendingDebtItems, isEmpty);
+      expect(state.filteredTank.currentLiters, closeTo(beforeErrorDebt, 1e-6));
+    });
+
+    test('cambia estado especial con implicaciones en pago y tanque de agua', () async {
+      final cliente = await state.upsertCustomer(name: 'Marcos');
+      final initialWater = state.filteredTank.currentLiters;
+
+      // Deja 1 botellón sin pagar vacío (0 agua descontada, 0 pago)
+      await state.registerSale(
+        customerId: cliente.id,
+        lines: const [
+          DraftOrderLine(
+            product: ProductType.refill20L,
+            quantity: 1,
+            status: OrderItemStatus.unpaidJugAtStore,
+            jugIsFilled: false,
+          ),
+        ],
+        paymentInputs: const [],
+      );
+      expect(state.filteredTank.currentLiters, closeTo(initialWater, 1e-6));
+      final itemId = state.allPendingDebtItems.first.id;
+
+      // Cambia a Pagado en el local LLENO en efectivo con ajuste recibido
+      await state.changePendingItemStatus(
+        itemId: itemId,
+        newStatus: OrderItemStatus.paidJugAtStore,
+        newJugIsFilled: true,
+        paymentMethodIfBecomingPaid: PaymentMethod.cashBs,
+        receivedBsOverride: 40.0,
+      );
+
+      final updated = state.items.firstWhere((i) => i.id == itemId);
+      expect(updated.isPaid, isTrue);
+      expect(updated.jugIsFilled, isTrue);
+      expect(state.filteredTank.currentLiters, closeTo(initialWater - 20.5, 1e-6));
+      expect(state.payments.first.receivedBs, 40.0);
     });
   });
 }

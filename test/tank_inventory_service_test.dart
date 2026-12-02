@@ -127,6 +127,12 @@ void main() {
       final paidAtStore = _buildItem(
         product: ProductType.refill20L,
         status: OrderItemStatus.paidJugAtStore,
+        jugIsFilled: true,
+      );
+      final paidEmptyAtStore = _buildItem(
+        product: ProductType.refill20L,
+        status: OrderItemStatus.paidJugAtStore,
+        jugIsFilled: false,
       );
 
       expect(TankInventoryService.itemConsumesWaterAtCreation(paidToBring), isFalse);
@@ -140,6 +146,9 @@ void main() {
 
       expect(TankInventoryService.itemConsumesWaterAtCreation(paidAtStore), isTrue);
       expect(TankInventoryService.itemConsumesWaterOnDelivery(paidAtStore), isFalse);
+
+      expect(TankInventoryService.itemConsumesWaterAtCreation(paidEmptyAtStore), isFalse);
+      expect(TankInventoryService.itemConsumesWaterOnDelivery(paidEmptyAtStore), isTrue);
     });
   });
 
