@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
+import '../data/help_content.dart';
 import '../services/app_update_service.dart';
 import '../services/floating_bubble_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
 import '../widgets/h2o_logo_icon.dart';
+import '../widgets/onboarding_tour_dialog.dart';
+import '../widgets/screen_help_sheet.dart';
 import 'cloud_sync_screen.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
@@ -29,6 +32,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 1; // Inicia directo en Mostrador (POS) para agilidad.
   DateTime? _pausedAt;
+  bool _onboardingPrompted = false;
 
   @override
   void initState() {
@@ -211,15 +215,31 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         };
 
         final titles = ['Inicio', 'Mostrador', 'Pendientes', 'Reportes'];
+        final activeHelpScreen = switch (_selectedIndex) {
+          0 => HelpScreenId.dashboard,
+          1 => HelpScreenId.pos,
+          2 => HelpScreenId.pending,
+          _ => HelpScreenId.reports,
+        };
         final tokens = H2oColors.of(context);
+
+        if (!_onboardingPrompted && widget.appState.shouldAutoShowOnboarding) {
+          _onboardingPrompted = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
+            if (!mounted) return;
+            await showOnboardingTourDialog(context);
+            await widget.appState.markOnboardingSeen();
+          });
+        }
 
         return Scaffold(
           appBar: AppBar(
+            titleSpacing: 12,
             title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                H2oLogoIcon(size: 24, color: tokens.primary),
-                const SizedBox(width: 9),
+                H2oLogoIcon(size: 22, color: tokens.primary),
+                const SizedBox(width: 7),
                 Flexible(
                   child: Text(
                     titles[_selectedIndex],
@@ -235,8 +255,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             actions: [
               // Chip de tasa de cambio interactivo (API BCV / Override manual)
               Padding(
-                padding: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.only(right: 2),
                 child: ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  labelPadding: const EdgeInsets.only(right: 4),
                   backgroundColor: tokens.refillTint,
                   side: BorderSide(color: tokens.border),
                   shape: RoundedRectangleBorder(
@@ -252,14 +275,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           settings.isManualRateOverride
                               ? Icons.edit_outlined
                               : Icons.currency_exchange,
-                          size: 16,
+                          size: 15,
                           color: tokens.primary,
                         ),
                   label: Text(
                     '${NumberFormatting.formatInput(settings.exchangeRateBs, fixedDecimals: true)} Bs.',
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: tokens.ink,
                     ),
                   ),
@@ -269,9 +292,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               // Indicador sutil de sincronización en la nube
               _CloudStatusButton(appState: widget.appState),
               IconButton(
+                key: const Key('btn_screen_help'),
+                tooltip: 'Ayuda de esta pantalla',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.help_outline_rounded, size: 21),
+                onPressed: () => showScreenHelpSheet(
+                  context,
+                  screenId: activeHelpScreen,
+                ),
+              ),
+              IconButton(
                 tooltip: 'Configuración',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.settings_outlined),
+                icon: const Icon(Icons.settings_outlined, size: 21),
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
