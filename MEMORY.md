@@ -22,5 +22,5 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - En APK `--release`, `android/app/proguard-rules.pro` es obligatorio para que R8 no rompa ML Kit Barcode Scanning (QR). `HomeShell` observa `AppLifecycleState.resumed` para actualizar la tasa BCV al cambiar de día.
 
 ## Próximos pasos
-- Calibrar en campo los puntos `0%` (succión) y `100%` (lleno) de Tanque 1 y Tanque 2 usando la cámara guiada en `ABR LX3`.
-- Planificar Fase 2 (sincronización multi-dispositivo con Supabase) cuando la v1 esté validada en uso real.
+- Etapa 2.1 lista: CI/CD (`.github/workflows/ci.yml` y `release.yml`), firma Release por `key.properties`/GitHub Secrets, Auto-Updater in-app (`Gusthere/h20_live`) y skills `release-h2o` + `supabase-migration`.
+- Siguiente etapa (2.2): crear proyecto Supabase, esquema SQL en `supabase/migrations/` (Auth por correo/username, `stores`, `store_members`, `sync_outbox`, fotos compartidas) y conectar sincronización offline-first.
