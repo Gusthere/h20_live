@@ -1558,12 +1558,23 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                           >(
                                             initialValue: _splitRows[i].method,
                                             isDense: true,
+                                            isExpanded: true,
+                                            decoration: const InputDecoration(
+                                              contentPadding:
+                                                  EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 12,
+                                                  ),
+                                            ),
                                             items: PaymentMethod.values
                                                 .map(
                                                   (m) => DropdownMenuItem(
                                                     value: m,
                                                     child: Text(
                                                       m.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                       style: const TextStyle(
                                                         fontSize: 13,
                                                       ),
@@ -1580,7 +1591,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                             },
                                           ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 6),
                                     Expanded(
                                       flex: 2,
                                       child: TextField(
@@ -1593,16 +1604,31 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                           ThousandsSeparatorInputFormatter(),
                                         ],
                                         decoration: InputDecoration(
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 12,
+                                              ),
                                           suffixText: _splitRows[i].method.isUsd
                                               ? 'USD'
                                               : 'Bs.',
                                         ),
                                       ),
                                     ),
-                                    if (_splitRows.length > 2)
+                                    if (_splitRows.length > 2) ...[
+                                      const SizedBox(width: 2),
                                       IconButton(
+                                        tooltip: 'Quitar método',
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                        constraints:
+                                            const BoxConstraints.tightFor(
+                                              width: 34,
+                                              height: 38,
+                                            ),
                                         icon: const Icon(
                                           Icons.remove_circle_outline,
+                                          size: 20,
                                         ),
                                         onPressed: () {
                                           setState(() {
@@ -1611,6 +1637,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                           });
                                         },
                                       ),
+                                    ],
                                   ],
                                 ),
                               ),

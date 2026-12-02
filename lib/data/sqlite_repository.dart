@@ -2,6 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../models/app_settings.dart';
+import '../models/cloud_sync.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/tank.dart';
@@ -12,7 +13,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 6;
+  static const _dbVersion = 7;
 
   Database? _db;
 
@@ -167,6 +168,42 @@ class SqliteAppRepository implements AppRepository {
         await db.execute(
           'CREATE INDEX idx_orders_created ON orders(created_at)',
         );
+
+        await db.execute('''
+          CREATE TABLE cloud_session (
+            id INTEGER PRIMARY KEY,
+            supabase_url TEXT NOT NULL DEFAULT '',
+            supabase_anon_key TEXT NOT NULL DEFAULT '',
+            user_id TEXT,
+            email TEXT,
+            username TEXT,
+            display_name TEXT,
+            access_token TEXT,
+            refresh_token TEXT,
+            token_expires_at TEXT,
+            store_id TEXT,
+            store_name TEXT,
+            role TEXT NOT NULL DEFAULT 'operator',
+            allow_operator_delete_debt INTEGER NOT NULL DEFAULT 0,
+            last_pulled_at TEXT,
+            initial_upload_done INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE sync_outbox (
+            id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_sync_outbox_created ON sync_outbox(created_at ASC)',
+        );
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -306,6 +343,42 @@ class SqliteAppRepository implements AppRepository {
             'calib_r_max': null,
             'updated_at': nowIso,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+        if (oldVersion < 7) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS cloud_session (
+              id INTEGER PRIMARY KEY,
+              supabase_url TEXT NOT NULL DEFAULT '',
+              supabase_anon_key TEXT NOT NULL DEFAULT '',
+              user_id TEXT,
+              email TEXT,
+              username TEXT,
+              display_name TEXT,
+              access_token TEXT,
+              refresh_token TEXT,
+              token_expires_at TEXT,
+              store_id TEXT,
+              store_name TEXT,
+              role TEXT NOT NULL DEFAULT 'operator',
+              allow_operator_delete_debt INTEGER NOT NULL DEFAULT 0,
+              last_pulled_at TEXT,
+              initial_upload_done INTEGER NOT NULL DEFAULT 0,
+              updated_at TEXT NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS sync_outbox (
+              id TEXT PRIMARY KEY,
+              event_type TEXT NOT NULL,
+              payload_json TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              attempts INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_sync_outbox_created ON sync_outbox(created_at ASC)',
+          );
         }
       },
     );
@@ -633,6 +706,154 @@ class SqliteAppRepository implements AppRepository {
         payment.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+    });
+  }
+
+  @override
+  Future<CloudSession?> getCloudSession() async {
+    final rows = await _database.query(
+      'cloud_session',
+      where: 'id = ?',
+      whereArgs: [1],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return CloudSession.fromMap(rows.first);
+  }
+
+  @override
+  Future<void> saveCloudSession(CloudSession session) async {
+    await _database.insert(
+      'cloud_session',
+      session.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> clearCloudSession() async {
+    await _database.delete('cloud_session');
+    await _database.delete('sync_outbox');
+  }
+
+  @override
+  Future<List<SyncOutboxEvent>> getOutboxEvents() async {
+    final rows = await _database.query(
+      'sync_outbox',
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(SyncOutboxEvent.fromMap).toList();
+  }
+
+  @override
+  Future<void> enqueueOutboxEvent(SyncOutboxEvent event) async {
+    await _database.insert(
+      'sync_outbox',
+      event.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> enqueueOutboxEvents(List<SyncOutboxEvent> events) async {
+    if (events.isEmpty) return;
+    await _database.transaction((txn) async {
+      for (final event in events) {
+        await txn.insert(
+          'sync_outbox',
+          event.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  @override
+  Future<void> deleteOutboxEvents(List<String> ids) async {
+    if (ids.isEmpty) return;
+    await _database.transaction((txn) async {
+      for (final id in ids) {
+        await txn.delete('sync_outbox', where: 'id = ?', whereArgs: [id]);
+      }
+    });
+  }
+
+  @override
+  Future<void> markOutboxError(String id, String error) async {
+    await _database.rawUpdate(
+      'UPDATE sync_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?',
+      [error, id],
+    );
+  }
+
+  @override
+  Future<void> applyCloudPullSnapshot({
+    AppSettings? settings,
+    List<TankEntity> tanks = const [],
+    List<TankLog> tankLogs = const [],
+    List<Customer> customers = const [],
+    List<SaleOrder> orders = const [],
+    List<OrderItem> items = const [],
+    List<String> deletedItemIds = const [],
+    List<OrderPayment> payments = const [],
+  }) async {
+    await _database.transaction((txn) async {
+      if (settings != null) {
+        await txn.insert(
+          'settings',
+          settings.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final tank in tanks) {
+        await txn.insert(
+          'tanks',
+          tank.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final log in tankLogs) {
+        await txn.insert(
+          'tank_logs',
+          log.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      for (final customer in customers) {
+        await txn.insert(
+          'customers',
+          customer.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final order in orders) {
+        await txn.insert(
+          'orders',
+          order.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final item in items) {
+        await txn.insert(
+          'order_items',
+          item.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final deletedId in deletedItemIds) {
+        await txn.delete(
+          'order_items',
+          where: 'id = ?',
+          whereArgs: [deletedId],
+        );
+      }
+      for (final payment in payments) {
+        await txn.insert(
+          'order_payments',
+          payment.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
     });
   }
 }

@@ -1,0 +1,23 @@
+name: Supabase — Keep-Alive (Plan Gratuito)
+
+on:
+  schedule:
+    # Ejecuta cada 3 días a las 12:00 UTC para evitar pausa por 7 días de inactividad.
+    - cron: '0 12 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    name: Ping Health Endpoint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar /functions/v1/health (Producción)
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROD_PROJECT_REF }}
+        run: |
+          if [ -z "$PROJECT_REF" ]; then
+            echo "SUPABASE_PROD_PROJECT_REF no configurado todavía."
+            exit 0
+          fi
+          curl --fail --silent --show-error \
+            "https://${PROJECT_REF}.supabase.co/functions/v1/health"

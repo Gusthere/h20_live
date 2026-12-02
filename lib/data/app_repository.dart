@@ -1,4 +1,5 @@
 import '../models/app_settings.dart';
+import '../models/cloud_sync.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/tank.dart';
@@ -67,5 +68,28 @@ abstract class AppRepository {
     required OrderItem updatedItem,
     required SaleOrder settlementOrder,
     required OrderPayment payment,
+  });
+
+  // Sesión de nube y cola offline-first (Fase 2 / SQLite v7)
+  Future<CloudSession?> getCloudSession();
+  Future<void> saveCloudSession(CloudSession session);
+  Future<void> clearCloudSession();
+
+  Future<List<SyncOutboxEvent>> getOutboxEvents();
+  Future<void> enqueueOutboxEvent(SyncOutboxEvent event);
+  Future<void> enqueueOutboxEvents(List<SyncOutboxEvent> events);
+  Future<void> deleteOutboxEvents(List<String> ids);
+  Future<void> markOutboxError(String id, String error);
+
+  /// Aplica en una transacción los cambios incrementales descargados desde Supabase.
+  Future<void> applyCloudPullSnapshot({
+    AppSettings? settings,
+    List<TankEntity> tanks = const [],
+    List<TankLog> tankLogs = const [],
+    List<Customer> customers = const [],
+    List<SaleOrder> orders = const [],
+    List<OrderItem> items = const [],
+    List<String> deletedItemIds = const [],
+    List<OrderPayment> payments = const [],
   });
 }

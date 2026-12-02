@@ -11,16 +11,18 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - `HomeShell` abre por defecto en la pestaña Mostrador (`Vender`): reduce toques para registrar ventas estándar en <5 segundos.
 - Procesamiento 100% local: `google_mlkit_barcode_scanning` + `image` para auto-crop QR (quiet zone 12%) y `WaterCircleDetector` (`package:image`) + `camera` + `sensors_plus` para medición proyectiva de tanques sin servicios externos; fotos temporales de tanques se borran siempre al confirmar o cancelar.
 - Se usa `package:material_ui/material_ui.dart` acorde a la plantilla Flutter 3.50 / Dart 3.14 del proyecto.
-- SQLite v6 (migración aditiva preservando datos): tablas `tanks` (capacidad útil 1.000 L, `0%` = corte de succión, `calib_r_min`/`calib_r_max`) y `tank_logs` (9 columnas); `settings.bottle_rinse_waste_ml` (500 ml por defecto, solo en recargas de botellón, no en botella 1 L ni solo envase); transferencia Cruda → Filtrada es 1:1 sin merma; estados diferidos (`paidJugToBring` y `unpaidJugAtStore` vacío) descuentan al entregar.
+- SQLite v7 (migración aditiva preservando datos): tablas `tanks`/`tank_logs` (v6) + `cloud_session` y `sync_outbox` (v7) para sincronización multi-dispositivo offline-first sin dependencias pesadas (cliente REST sobre `package:http`).
 - Sistema visual en `app_theme.dart`: tokens `H2oColors` claro/oscuro; `NumberFormatting` / `ThousandsSeparatorInputFormatter` (miles `.`, decimales `,`) en todos los inputs numéricos; burbuja flotante nativa Kotlin `WindowManager`.
 
 ## Aprendizajes y errores a evitar
 - El binario `flutter` está en `PATH` (`/usr/bin/flutter`); ejecutar comandos `flutter`, `adb` y `git commit` con `BypassSandbox: true` por acceso a `~/.pub-cache` y USB.
 - En este equipo (7.6 GiB RAM), `android/gradle.properties` debe mantenerse acotado (`-Xmx1536m`, `kotlin.daemon.jvmargs=-Xmx768m`, `org.gradle.daemon=false`, `workers.max=2`) para evitar cierres por OOM al compilar para Android.
 - En pantallas móviles angostas (~412 px), colocar los dos `CylindricalTankWidget` dentro de `Expanded` para evitar `RenderFlex overflow`.
+- Repo `Gusthere/h20_live` es **público** con Ruleset en `master`/`develop`: nunca empujar directo a esas ramas; trabajar en `feat/...` y abrir PR a `develop`.
 - Hot Restart (`R`) por stdin en tareas en segundo plano no surte efecto en `ABR LX3`; al terminar cambios de código, relanzar automáticamente `flutter run -d AQFSUT5122000673 --no-pub` (cerrando la sesión previa) y avisar al usuario que ya se recargó.
-- En APK `--release`, `android/app/proguard-rules.pro` es obligatorio para que R8 no rompa ML Kit Barcode Scanning (QR). `HomeShell` observa `AppLifecycleState.resumed` para actualizar la tasa BCV al cambiar de día.
+- En APK `--release`, `android/app/proguard-rules.pro` es obligatorio para que R8 no rompa ML Kit Barcode Scanning (QR). `HomeShell` observa `AppLifecycleState.resumed` para actualizar la tasa BCV y sincronizar con la nube si hay sesión activa.
+- Supabase en producción/staging: usar Session Pooler IPv4 (`--remote="$SUPABASE_DB_URL"` + `--yes` en CLI v3), `GRANT` explícitos de tabla a `authenticated`/`service_role`, y nunca sobrescribir en Pull la tasa BCV reciente con valores viejos/default ni borrar tema, burbuja o calibración fotográfica local.
 
 ## Próximos pasos
-- Calibrar en campo los puntos `0%` (succión) y `100%` (lleno) de Tanque 1 y Tanque 2 usando la cámara guiada en `ABR LX3`.
-- Planificar Fase 2 (sincronización multi-dispositivo con Supabase) cuando la v1 esté validada en uso real.
+- Etapas 2.1, 2.2 y 2.3 desplegadas y conectadas en Supabase; `applicationId` definitivo `com.h2olive.app` y primer Release `v2.0.0` (`2.0.0+2`) listo para `master`.
+- Siguiente etapa (2.4): registrar token FCM del dispositivo Android en `store_members.fcm_token` para recibir Push remota cuando Agua Cruda baje del umbral.
