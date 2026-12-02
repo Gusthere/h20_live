@@ -22,5 +22,6 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - En APK `--release`, `android/app/proguard-rules.pro` es obligatorio para que R8 no rompa ML Kit Barcode Scanning (QR). `HomeShell` observa `AppLifecycleState.resumed` para actualizar la tasa BCV al cambiar de día.
 
 ## Próximos pasos
-- Etapa 2.1 lista: CI/CD (`.github/workflows/ci.yml` y `release.yml`), firma Release por `key.properties`/GitHub Secrets, Auto-Updater in-app (`Gusthere/h20_live`) y skills `release-h2o` + `supabase-migration`.
-- Siguiente etapa (2.2): crear proyecto Supabase, esquema SQL en `supabase/migrations/` (Auth por correo/username, `stores`, `store_members`, `sync_outbox`, fotos compartidas) y conectar sincronización offline-first.
+- Etapa 2.1 lista: CI/CD (`ci.yml`, `release.yml`), firma Release por `key.properties`/GitHub Secrets, Auto-Updater in-app (`Gusthere/h20_live`, repo público) y skills `release-h2o` + `supabase-migration`.
+- Etapa 2.2 lista: backend Supabase en monorepo (`supabase/migrations/` con esquema multi-local, RLS, login correo/username, `sync_push_batch`/`sync_pull_changes`, Storage privado para fotos/QR; Edge Functions `sync-push` con FCM y `health`; workflows `supabase-deploy.yml` y `supabase-keepalive.yml`).
+- Siguiente etapa (2.3): migración SQLite v6→v7 (`sync_outbox`), `SyncService`, pantalla de Login/Local/Invitaciones y subida inicial de datos locales a la nube.
