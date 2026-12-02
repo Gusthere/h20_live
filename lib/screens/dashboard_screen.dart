@@ -36,7 +36,12 @@ class DashboardScreen extends StatelessWidget {
     final tokens = H2oColors.of(context);
 
     return RefreshIndicator(
-      onRefresh: () => appState.refreshExchangeRateFromApi(),
+      onRefresh: () async {
+        await appState.refreshExchangeRateFromApi();
+        if (appState.isCloudConnected) {
+          await appState.syncWithCloud();
+        }
+      },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [

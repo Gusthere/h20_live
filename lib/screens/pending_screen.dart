@@ -156,13 +156,14 @@ class _DebtsTab extends StatelessWidget {
                             value: 'split',
                             child: Text('Dividir en grupos'),
                           ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text(
-                            'Eliminar por error',
-                            style: TextStyle(color: tokens.danger),
+                        if (appState.canDeleteDebt)
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(
+                              'Eliminar por error',
+                              style: TextStyle(color: tokens.danger),
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ],
@@ -261,7 +262,7 @@ class _DebtsTab extends StatelessWidget {
           );
         }
       }
-    } else if (action == 'delete') {
+    } else if (action == 'delete' && appState.canDeleteDebt) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(

@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/app_repository.dart';
 import '../models/app_settings.dart';
+import '../models/cloud_sync.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/product.dart';
@@ -13,6 +15,8 @@ import '../models/tank_levels.dart';
 import '../services/exchange_rate_service.dart';
 import '../services/media_service.dart';
 import '../services/pricing_service.dart';
+import '../services/supabase_cloud_client.dart';
+import '../services/sync_service.dart';
 import '../services/tank_inventory_service.dart';
 import '../services/tank_notification_service.dart';
 import '../services/whatsapp_service.dart';
@@ -72,11 +76,19 @@ class AppState extends ChangeNotifier {
     required this._repository,
     required this._exchangeRateService,
     required this._mediaService,
-  });
+    SupabaseCloudClient? cloudClient,
+  }) : _cloudClient = cloudClient ?? SupabaseCloudClient() {
+    _syncService = SyncService(
+      repository: _repository,
+      cloudClient: _cloudClient,
+    );
+  }
 
   final AppRepository _repository;
   final ExchangeRateService _exchangeRateService;
   final MediaService _mediaService;
+  final SupabaseCloudClient _cloudClient;
+  late final SyncService _syncService;
   final Uuid _uuid = const Uuid();
 
   AppSettings _settings = AppSettings(updatedAt: DateTime.now());
@@ -105,6 +117,11 @@ class AppState extends ChangeNotifier {
   bool _isSyncingRate = false;
   bool _wasFilteredTankLow = false;
   String? _rateStatusNote;
+  CloudSession? _cloudSession;
+  int _pendingSyncCount = 0;
+  bool _isSyncingCloud = false;
+  String? _lastSyncError;
+  List<StoreMemberInfo> _storeMembers = const [];
   Timer? _tankSaveDebounce;
   final ValueNotifier<AppThemePreference> themePreferenceNotifier =
       ValueNotifier<AppThemePreference>(AppThemePreference.system);
@@ -131,6 +148,17 @@ class AppState extends ChangeNotifier {
   bool get isSyncingRate => _isSyncingRate;
   String? get rateStatusNote => _rateStatusNote;
   MediaService get mediaService => _mediaService;
+  CloudSession? get cloudSession => _cloudSession;
+  bool get isCloudConnected => _cloudSession?.hasActiveStore == true;
+  bool get isStoreAdmin => !isCloudConnected || (_cloudSession?.isAdmin ?? false);
+  bool get canDeleteDebt =>
+      !isCloudConnected ||
+      (_cloudSession?.isAdmin ?? false) ||
+      (_cloudSession?.allowOperatorDeleteDebt ?? false);
+  int get pendingSyncCount => _pendingSyncCount;
+  bool get isSyncingCloud => _isSyncingCloud;
+  String? get lastSyncError => _lastSyncError;
+  List<StoreMemberInfo> get storeMembers => List.unmodifiable(_storeMembers);
 
   /// Indica si la tasa ya fue consultada hoy (fecha local del dispositivo).
   bool get hasRateFetchedToday {
@@ -157,6 +185,9 @@ class AppState extends ChangeNotifier {
       // Consulta solo 1 vez al día en segundo plano sin bloquear el arranque.
       checkDailyExchangeRateIfNeeded();
       TankNotificationService.requestPermissionIfNeeded();
+      if (isCloudConnected) {
+        unawaited(syncWithCloud());
+      }
     }
   }
 
@@ -200,6 +231,8 @@ class AppState extends ChangeNotifier {
     _orders = await _repository.getOrders();
     _items = await _repository.getOrderItems();
     _payments = await _repository.getOrderPayments();
+    _cloudSession = await _repository.getCloudSession();
+    _pendingSyncCount = (await _repository.getOutboxEvents()).length;
 
     if (!_isLoading) {
       final nowLow = _filteredTank.isLow;
@@ -270,6 +303,13 @@ class AppState extends ChangeNotifier {
     themePreferenceNotifier.value = preference;
     notifyListeners();
     await _repository.saveSettings(_settings);
+    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      unawaited(
+        _cloudClient
+            .updateStoreSettings(session: _cloudSession!, settings: _settings)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> setManualExchangeRate(double rateBs) async {
@@ -284,6 +324,13 @@ class AppState extends ChangeNotifier {
     _rateStatusNote = 'Tasa manual activa';
     notifyListeners();
     await _repository.saveSettings(_settings);
+    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      unawaited(
+        _cloudClient
+            .updateStoreSettings(session: _cloudSession!, settings: _settings)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> updateSettings(AppSettings updated) async {
@@ -291,6 +338,13 @@ class AppState extends ChangeNotifier {
     themePreferenceNotifier.value = _settings.themePreference;
     notifyListeners();
     await _repository.saveSettings(_settings);
+    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      unawaited(
+        _cloudClient
+            .updateStoreSettings(session: _cloudSession!, settings: _settings)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<QrCropResult> updatePagoMovilQrFromGallery() async {
@@ -383,8 +437,10 @@ class AppState extends ChangeNotifier {
     );
 
     await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _enqueueTankLogIfConnected(log);
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
     return actualDelta;
   }
 
@@ -435,8 +491,11 @@ class AppState extends ChangeNotifier {
       tanks: [updatedRaw, updatedFiltered],
       logs: [rawLog, filteredLog],
     );
+    await _enqueueTankLogIfConnected(rawLog);
+    await _enqueueTankLogIfConnected(filteredLog);
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
     return effective;
   }
 
@@ -482,8 +541,10 @@ class AppState extends ChangeNotifier {
     );
 
     await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _enqueueTankLogIfConnected(log);
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Guarda un punto de calibración proyectiva (`r_min` para 0% o `r_max` para 100%)
@@ -558,8 +619,10 @@ class AppState extends ChangeNotifier {
     );
 
     await _repository.saveTankUpdatesWithLogs(tanks: [updated], logs: [log]);
+    await _enqueueTankLogIfConnected(log);
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Actualiza la capacidad útil (L) y umbral de alerta (%) de un tanque.
@@ -611,6 +674,7 @@ class AppState extends ChangeNotifier {
       tanks: [updatedFiltered],
       logs: [log],
     );
+    await _enqueueTankLogIfConnected(log);
   }
 
   Future<void> _restoreFilteredWaterForItems({
@@ -647,6 +711,7 @@ class AppState extends ChangeNotifier {
       tanks: [updatedFiltered],
       logs: [log],
     );
+    await _enqueueTankLogIfConnected(log);
   }
 
   // --- Clientes ---
@@ -685,8 +750,15 @@ class AppState extends ChangeNotifier {
       updatedAt: now,
     );
     await _repository.upsertCustomer(customer);
+    await _enqueueEventIfConnected('upsert_customer', {
+      'id': customer.id,
+      'name': customer.name,
+      'phone': customer.phone,
+      'notes': customer.notes,
+    });
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
     return customer;
   }
 
@@ -833,6 +905,16 @@ class AppState extends ChangeNotifier {
       settledAt: now,
     );
 
+    if (isCloudConnected) {
+      await _enqueueOrderAndPayments(order, createdItems, payments);
+      for (final debtId in settledDebtItemIds) {
+        await _enqueueEventIfConnected('settle_item', {
+          'item_id': debtId,
+          'also_deliver': false,
+        });
+      }
+    }
+
     final dispensedItems = createdItems
         .where(TankInventoryService.itemConsumesWaterAtCreation)
         .toList();
@@ -847,6 +929,7 @@ class AppState extends ChangeNotifier {
 
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
     return order;
   }
 
@@ -867,6 +950,10 @@ class AppState extends ChangeNotifier {
     );
 
     await _repository.updateOrderItem(updated);
+    await _enqueueOrderItemIfConnected(
+      updated,
+      deleteCloudPhoto: item.status.hasPhysicalCustody,
+    );
     if (TankInventoryService.itemConsumesWaterOnDelivery(item)) {
       await _deductFilteredWaterForItems(
         items: [item],
@@ -878,6 +965,7 @@ class AppState extends ChangeNotifier {
     await _mediaService.deleteCustodyPhoto(photoToDelete);
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Entrega total o parcial de un grupo de botellones pendientes.
@@ -923,6 +1011,8 @@ class AppState extends ChangeNotifier {
 
     await _repository.updateOrderItem(updatedRemaining);
     await _repository.insertOrderItem(deliveredPart);
+    await _enqueueOrderItemIfConnected(updatedRemaining);
+    await _enqueueOrderItemIfConnected(deliveredPart);
 
     if (TankInventoryService.itemConsumesWaterOnDelivery(item)) {
       await _deductFilteredWaterForItems(
@@ -939,6 +1029,7 @@ class AppState extends ChangeNotifier {
 
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Reagrupa un ítem pendiente en varios subgrupos (ej. 7 -> [3, 3, 1]) sin alterar
@@ -957,21 +1048,25 @@ class AppState extends ChangeNotifier {
     }
 
     final now = DateTime.now();
-    await _repository.updateOrderItem(
-      item.copyWith(quantity: validGroups.first, updatedAt: now),
+    final updatedPrimary = item.copyWith(
+      quantity: validGroups.first,
+      updatedAt: now,
     );
+    await _repository.updateOrderItem(updatedPrimary);
+    await _enqueueOrderItemIfConnected(updatedPrimary);
     for (var i = 1; i < validGroups.length; i++) {
-      await _repository.insertOrderItem(
-        item.copyWith(
-          id: _uuid.v4(),
-          quantity: validGroups[i],
-          clearPhotoPath: true,
-          updatedAt: now,
-        ),
+      final splitItem = item.copyWith(
+        id: _uuid.v4(),
+        quantity: validGroups[i],
+        clearPhotoPath: true,
+        updatedAt: now,
       );
+      await _repository.insertOrderItem(splitItem);
+      await _enqueueOrderItemIfConnected(splitItem);
     }
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Fusiona varios ítems pendientes compatibles (mismo cliente, producto y estado)
@@ -1016,15 +1111,19 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    await _repository.updateOrderItem(
-      primary.copyWith(
-        quantity: totalQty,
-        photoPath: keptPhoto,
-        updatedAt: now,
-      ),
+    final updatedPrimary = primary.copyWith(
+      quantity: totalQty,
+      photoPath: keptPhoto,
+      updatedAt: now,
     );
+    await _repository.updateOrderItem(updatedPrimary);
+    await _enqueueOrderItemIfConnected(updatedPrimary);
     for (final other in toMerge) {
       await _repository.deleteOrderItem(other.id);
+      await _enqueueEventIfConnected('delete_debt_item', {
+        'item_id': other.id,
+        'reason': 'merged_into_${primary.id}',
+      });
     }
     for (final path in photosToDelete) {
       await _mediaService.deleteCustodyPhoto(path);
@@ -1032,6 +1131,7 @@ class AppState extends ChangeNotifier {
 
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Cambia el estado especial de un ítem pendiente (por ejemplo de Fiado a
@@ -1123,8 +1223,19 @@ class AppState extends ChangeNotifier {
         settlementOrder: settlementOrder,
         payment: payment,
       );
+      if (isCloudConnected) {
+        await _enqueueOrderItemIfConnected(
+          updatedItem,
+          deleteCloudPhoto: shouldClearPhoto && item.status.hasPhysicalCustody,
+        );
+        await _enqueueOrderAndPayments(settlementOrder, const [], [payment]);
+      }
     } else {
       await _repository.updateOrderItem(updatedItem);
+      await _enqueueOrderItemIfConnected(
+        updatedItem,
+        deleteCloudPhoto: shouldClearPhoto && item.status.hasPhysicalCustody,
+      );
     }
 
     if (!hadConsumedWater && willConsumeWater) {
@@ -1149,6 +1260,7 @@ class AppState extends ChangeNotifier {
 
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Elimina una recarga/deuda anotada por error, devolviendo el agua al Tanque 2
@@ -1172,8 +1284,16 @@ class AppState extends ChangeNotifier {
 
     await _mediaService.deleteCustodyPhoto(item.photoPath);
     await _repository.deleteOrderItem(itemId);
+    await _enqueueEventIfConnected('delete_debt_item', {
+      'item_id': itemId,
+      'product_code': item.product.code,
+      'quantity': item.quantity,
+      if (item.status.hasPhysicalCustody && _cloudSession?.storeId != null)
+        'delete_photo_object_path': '${_cloudSession!.storeId}/$itemId.jpg',
+    });
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   /// Cobra un ítem pendiente de pago (y opcionalmente lo marca entregado + borra foto).
@@ -1234,6 +1354,16 @@ class AppState extends ChangeNotifier {
       payment: payment,
     );
 
+    if (isCloudConnected) {
+      await _enqueueEventIfConnected('settle_item', {
+        'item_id': item.id,
+        'also_deliver': alsoMarkDelivered,
+        if (alsoMarkDelivered && item.status.hasPhysicalCustody)
+          'delete_photo_object_path': '${_cloudSession!.storeId}/${item.id}.jpg',
+      });
+      await _enqueueOrderAndPayments(settlementOrder, const [], [payment]);
+    }
+
     if (alsoMarkDelivered &&
         !item.isDelivered &&
         TankInventoryService.itemConsumesWaterOnDelivery(item)) {
@@ -1251,6 +1381,7 @@ class AppState extends ChangeNotifier {
 
     await _reloadAll();
     notifyListeners();
+    _triggerBackgroundSync();
   }
 
   // --- Agregación de Reportes (Fechas Locales) ---
@@ -1319,5 +1450,299 @@ class AppState extends ChangeNotifier {
       activePendingCount: activePendingCount,
       tankLevels: _tankLevels,
     );
+  }
+
+  // --- Fase 2: Nube, Autenticación, Multilocal y Sincronización Offline-First ---
+
+  Future<void> _enqueueEventIfConnected(
+    String eventType,
+    Map<String, dynamic> payload,
+  ) async {
+    if (!isCloudConnected) return;
+    await _repository.enqueueOutboxEvent(
+      SyncOutboxEvent(
+        id: _uuid.v4(),
+        eventType: eventType,
+        payload: payload,
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _enqueueTankLogIfConnected(TankLog log) async {
+    await _enqueueEventIfConnected('tank_log', {
+      'id': log.id,
+      'tank_id': log.tankId.code,
+      'movement_type': log.movementType.code,
+      'delta_liters': log.deltaLiters,
+      'waste_liters': log.wasteLiters,
+      'resulting_liters': log.resultingLiters,
+      'reference_order_id': log.referenceOrderId,
+      'notes': log.notes,
+      'client_created_at': log.createdAt.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> _enqueueOrderItemIfConnected(
+    OrderItem item, {
+    bool deleteCloudPhoto = false,
+  }) async {
+    if (!isCloudConnected) return;
+    final storeId = _cloudSession?.storeId;
+    final hasLocalPhoto =
+        item.photoPath != null &&
+        item.photoPath!.isNotEmpty &&
+        !item.isDelivered &&
+        item.status.hasPhysicalCustody;
+    await _enqueueEventIfConnected('upsert_order_item', {
+      'id': item.id,
+      'order_id': item.orderId,
+      'customer_id': item.customerId,
+      'product_code': item.product.code,
+      'quantity': item.quantity,
+      'status': item.status.code,
+      'unit_price_bs': item.unitPriceBs,
+      'unit_price_usd': item.unitPriceUsd,
+      'exchange_rate_at_sale': item.exchangeRateAtSale,
+      'is_paid': item.isPaid,
+      'is_delivered': item.isDelivered,
+      'jug_is_filled': item.jugIsFilled,
+      'photo_object_path': (hasLocalPhoto && storeId != null)
+          ? '$storeId/${item.id}.jpg'
+          : null,
+      'local_photo_path': hasLocalPhoto ? item.photoPath : null,
+      if (deleteCloudPhoto && storeId != null)
+        'delete_photo_object_path': '$storeId/${item.id}.jpg',
+      'client_created_at': item.createdAt.toUtc().toIso8601String(),
+      'paid_at': item.paidAt?.toUtc().toIso8601String(),
+      'delivered_at': item.deliveredAt?.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> _enqueueOrderAndPayments(
+    SaleOrder order,
+    List<OrderItem> items,
+    List<OrderPayment> payments,
+  ) async {
+    await _enqueueEventIfConnected('create_order', {
+      'id': order.id,
+      'customer_id': order.customerId,
+      'exchange_rate_used': order.exchangeRateUsed,
+      'total_charged_bs': order.totalChargedBs,
+      'settled_debt_amount_bs': order.settledDebtAmountBs,
+      'notes': order.notes,
+      'client_created_at': order.createdAt.toUtc().toIso8601String(),
+    });
+    for (final item in items) {
+      await _enqueueOrderItemIfConnected(item);
+    }
+    for (final payment in payments) {
+      await _enqueueEventIfConnected('create_payment', {
+        'id': payment.id,
+        'order_id': payment.orderId,
+        'method': payment.method.code,
+        'expected_bs': payment.expectedBs,
+        'received_bs': payment.receivedBs,
+        'received_usd': payment.receivedUsd,
+        'exchange_rate_used': payment.exchangeRateUsed,
+        'client_created_at': payment.createdAt.toUtc().toIso8601String(),
+      });
+    }
+  }
+
+  void _triggerBackgroundSync() {
+    if (!isCloudConnected || _isSyncingCloud) return;
+    unawaited(syncWithCloud());
+  }
+
+  Future<void> signUpCloud({
+    required String supabaseUrl,
+    required String supabaseAnonKey,
+    required String email,
+    required String username,
+    required String displayName,
+    required String password,
+  }) async {
+    final session = await _cloudClient.signUp(
+      supabaseUrl: supabaseUrl,
+      supabaseAnonKey: supabaseAnonKey,
+      email: email,
+      username: username,
+      displayName: displayName,
+      password: password,
+    );
+    await _repository.saveCloudSession(session);
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  Future<void> signInCloud({
+    required String supabaseUrl,
+    required String supabaseAnonKey,
+    required String identifier,
+    required String password,
+  }) async {
+    final session = await _cloudClient.signInWithIdentifier(
+      supabaseUrl: supabaseUrl,
+      supabaseAnonKey: supabaseAnonKey,
+      identifier: identifier,
+      password: password,
+    );
+    await _repository.saveCloudSession(session);
+    await _reloadAll();
+    notifyListeners();
+    if (session.hasActiveStore) {
+      await syncWithCloud();
+      await refreshStoreMembers();
+    }
+  }
+
+  Future<void> createCloudStore(String storeName) async {
+    final current = _cloudSession;
+    if (current == null || !current.isAuthenticated) {
+      throw const CloudApiException('Debes iniciar sesión primero.');
+    }
+    final updated = await _cloudClient.createStore(
+      session: current,
+      storeName: storeName,
+    );
+    await _repository.saveCloudSession(updated);
+    await _reloadAll();
+    notifyListeners();
+    await refreshStoreMembers();
+  }
+
+  Future<void> joinCloudStore(String inviteCode) async {
+    final current = _cloudSession;
+    if (current == null || !current.isAuthenticated) {
+      throw const CloudApiException('Debes iniciar sesión primero.');
+    }
+    final updated = await _cloudClient.joinStoreByInvite(
+      session: current,
+      code: inviteCode,
+    );
+    await _repository.saveCloudSession(updated);
+    await _reloadAll();
+    notifyListeners();
+    await syncWithCloud();
+    await refreshStoreMembers();
+  }
+
+  /// Sube el historial y configuración local actual del teléfono al local en la nube
+  /// (migración inicial 0 pérdidas al activar la Fase 2).
+  Future<SyncRunResult> uploadInitialLocalDataToCloud() async {
+    final session = _cloudSession;
+    if (session == null || !session.hasActiveStore) {
+      return const SyncRunResult(errorMessage: 'Sin local activo en la nube.');
+    }
+
+    if (session.isAdmin) {
+      String? qrObj;
+      final localQr = _settings.pagoMovilQrPath;
+      if (localQr != null && localQr.isNotEmpty && File(localQr).existsSync()) {
+        final bytes = await File(localQr).readAsBytes();
+        final candidate = '${session.storeId}/qr.png';
+        final uploaded = await _cloudClient.uploadStorageBytes(
+          session: session,
+          bucket: 'pago_movil_qr',
+          objectPath: candidate,
+          bytes: bytes,
+          contentType: 'image/png',
+        );
+        if (uploaded) qrObj = candidate;
+      }
+      await _cloudClient.updateStoreSettings(
+        session: session,
+        settings: _settings,
+        allowOperatorDeleteDebt: session.allowOperatorDeleteDebt,
+        qrObjectPath: qrObj,
+      );
+    }
+
+    await _syncService.enqueueInitialLocalSnapshot(session: session);
+    final result = await syncWithCloud();
+    if (result.isSuccess && _cloudSession != null) {
+      await _repository.saveCloudSession(
+        _cloudSession!.copyWith(initialUploadDone: true),
+      );
+      await _reloadAll();
+      notifyListeners();
+    }
+    return result;
+  }
+
+  Future<SyncRunResult> syncWithCloud() async {
+    if (!isCloudConnected) {
+      return const SyncRunResult(errorMessage: 'Modo local activo.');
+    }
+    if (_isSyncingCloud) {
+      return const SyncRunResult();
+    }
+    _isSyncingCloud = true;
+    _lastSyncError = null;
+    notifyListeners();
+
+    try {
+      final result = await _syncService.syncNow();
+      _lastSyncError = result.errorMessage;
+      await _reloadAll();
+      return result;
+    } finally {
+      _isSyncingCloud = false;
+      notifyListeners();
+    }
+  }
+
+  Future<StoreInviteInfo> createStoreInvite({
+    CloudRole role = CloudRole.operator,
+  }) async {
+    final session = _cloudSession;
+    if (session == null || !session.isAdmin) {
+      throw const CloudApiException(
+        'Solo el administrador puede generar invitaciones.',
+      );
+    }
+    return _cloudClient.createInvite(session: session, role: role);
+  }
+
+  Future<void> refreshStoreMembers() async {
+    final session = _cloudSession;
+    if (session == null || !session.hasActiveStore) return;
+    try {
+      _storeMembers = await _cloudClient.fetchStoreMembers(session);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setAllowOperatorDeleteDebt(bool allow) async {
+    final session = _cloudSession;
+    if (session == null || !session.isAdmin) return;
+    await _cloudClient.updateStoreSettings(
+      session: session,
+      settings: _settings,
+      allowOperatorDeleteDebt: allow,
+    );
+    await _repository.saveCloudSession(
+      session.copyWith(allowOperatorDeleteDebt: allow),
+    );
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  Future<void> signOutCloud() async {
+    final url = _cloudSession?.supabaseUrl ?? SupabaseCloudClient.defaultUrl;
+    final key =
+        _cloudSession?.supabaseAnonKey ?? SupabaseCloudClient.defaultAnonKey;
+    await _repository.clearCloudSession();
+    // Conserva URL/AnonKey para no tener que volver a pegarlas si vuelve a entrar.
+    if (url.isNotEmpty && key.isNotEmpty) {
+      await _repository.saveCloudSession(
+        CloudSession(supabaseUrl: url, supabaseAnonKey: key),
+      );
+    }
+    _storeMembers = const [];
+    _lastSyncError = null;
+    await _reloadAll();
+    notifyListeners();
   }
 }

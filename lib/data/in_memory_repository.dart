@@ -1,4 +1,5 @@
 import '../models/app_settings.dart';
+import '../models/cloud_sync.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/tank.dart';
@@ -37,6 +38,8 @@ class InMemoryAppRepository implements AppRepository {
   final Map<String, SaleOrder> _orders = {};
   final Map<String, OrderItem> _items = {};
   final Map<String, OrderPayment> _payments = {};
+  CloudSession? _cloudSession;
+  final Map<String, SyncOutboxEvent> _outbox = {};
 
   @override
   Future<void> init() async {}
@@ -213,5 +216,96 @@ class InMemoryAppRepository implements AppRepository {
     _items[updatedItem.id] = updatedItem;
     _orders[settlementOrder.id] = settlementOrder;
     _payments[payment.id] = payment;
+  }
+
+  @override
+  Future<CloudSession?> getCloudSession() async => _cloudSession;
+
+  @override
+  Future<void> saveCloudSession(CloudSession session) async {
+    _cloudSession = session;
+  }
+
+  @override
+  Future<void> clearCloudSession() async {
+    _cloudSession = null;
+    _outbox.clear();
+  }
+
+  @override
+  Future<List<SyncOutboxEvent>> getOutboxEvents() async {
+    final list = _outbox.values.toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return list;
+  }
+
+  @override
+  Future<void> enqueueOutboxEvent(SyncOutboxEvent event) async {
+    _outbox[event.id] = event;
+  }
+
+  @override
+  Future<void> enqueueOutboxEvents(List<SyncOutboxEvent> events) async {
+    for (final e in events) {
+      _outbox[e.id] = e;
+    }
+  }
+
+  @override
+  Future<void> deleteOutboxEvents(List<String> ids) async {
+    for (final id in ids) {
+      _outbox.remove(id);
+    }
+  }
+
+  @override
+  Future<void> markOutboxError(String id, String error) async {
+    final existing = _outbox[id];
+    if (existing == null) return;
+    _outbox[id] = SyncOutboxEvent(
+      id: existing.id,
+      eventType: existing.eventType,
+      payload: existing.payload,
+      createdAt: existing.createdAt,
+      attempts: existing.attempts + 1,
+      lastError: error,
+    );
+  }
+
+  @override
+  Future<void> applyCloudPullSnapshot({
+    AppSettings? settings,
+    List<TankEntity> tanks = const [],
+    List<TankLog> tankLogs = const [],
+    List<Customer> customers = const [],
+    List<SaleOrder> orders = const [],
+    List<OrderItem> items = const [],
+    List<String> deletedItemIds = const [],
+    List<OrderPayment> payments = const [],
+  }) async {
+    if (settings != null) _settings = settings;
+    for (final t in tanks) {
+      _tankEntities[t.id] = t;
+    }
+    for (final log in tankLogs) {
+      if (!_tankLogs.any((l) => l.id == log.id)) {
+        _tankLogs.add(log);
+      }
+    }
+    for (final c in customers) {
+      _customers[c.id] = c;
+    }
+    for (final o in orders) {
+      _orders[o.id] = o;
+    }
+    for (final i in items) {
+      _items[i.id] = i;
+    }
+    for (final id in deletedItemIds) {
+      _items.remove(id);
+    }
+    for (final p in payments) {
+      _payments[p.id] = p;
+    }
   }
 }

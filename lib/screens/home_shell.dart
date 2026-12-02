@@ -9,6 +9,7 @@ import '../services/floating_bubble_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
 import '../widgets/h2o_logo_icon.dart';
+import 'cloud_sync_screen.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
 import 'pos_screen.dart';
@@ -72,6 +73,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       FloatingBubbleService.hideBubble();
       widget.appState.checkDailyExchangeRateIfNeeded();
+      if (widget.appState.isCloudConnected) {
+        widget.appState.syncWithCloud();
+      }
     } else if (state == AppLifecycleState.paused) {
       if (widget.appState.settings.floatingBubbleEnabled) {
         FloatingBubbleService.showBubble();
@@ -81,6 +85,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   Future<void> _showQuickRateDialog() async {
     final settings = widget.appState.settings;
+    final canEditManual = widget.appState.isStoreAdmin;
     final ctrl = TextEditingController(
       text: NumberFormatting.formatInput(
         settings.exchangeRateBs,
@@ -105,11 +110,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
+              enabled: canEditManual,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: const [ThousandsSeparatorInputFormatter()],
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Tasa manual (Bs. por 1 USD)',
-                border: OutlineInputBorder(),
+                helperText: canEditManual
+                    ? null
+                    : 'Solo el administrador del local puede fijar tasa manual.',
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -120,7 +129,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: const Text('Actualizar BCV'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop('manual'),
+            onPressed: canEditManual
+                ? () => Navigator.of(ctx).pop('manual')
+                : null,
             child: const Text('Guardar manual'),
           ),
         ],
@@ -129,10 +140,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
     if (action == 'api') {
       await widget.appState.refreshExchangeRateFromApi(
-        clearManualOverride: true,
+        clearManualOverride: canEditManual,
         forceFetch: true,
       );
-    } else if (action == 'manual') {
+    } else if (action == 'manual' && canEditManual) {
       final parsed = NumberFormatting.parseDouble(ctrl.text);
       if (parsed != null && parsed > 0) {
         await widget.appState.setManualExchangeRate(parsed);
@@ -223,8 +234,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   onPressed: _showQuickRateDialog,
                 ),
               ),
+              // Indicador sutil de sincronización en la nube
+              _CloudStatusButton(appState: widget.appState),
               IconButton(
                 tooltip: 'Configuración',
+                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.settings_outlined),
                 onPressed: () {
                   Navigator.of(context).push(
@@ -272,6 +286,61 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 label: 'Reportes',
               ),
             ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CloudStatusButton extends StatelessWidget {
+  const _CloudStatusButton({required this.appState});
+
+  final AppState appState;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final session = appState.cloudSession;
+    final pending = appState.pendingSyncCount;
+
+    final String tooltip;
+    final Widget icon;
+
+    if (appState.isSyncingCloud) {
+      tooltip = 'Sincronizando con la nube...';
+      icon = const SizedBox(
+        width: 18,
+        height: 18,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    } else if (!appState.isCloudConnected) {
+      tooltip = 'Nube y multiusuario (modo local)';
+      icon = Icon(Icons.cloud_off_outlined, size: 21, color: tokens.muted);
+    } else if (pending > 0) {
+      tooltip = 'Pendientes por sincronizar ($pending)';
+      icon = Badge(
+        label: Text('$pending'),
+        child: Icon(
+          Icons.cloud_upload_outlined,
+          size: 21,
+          color: tokens.warningBorder,
+        ),
+      );
+    } else {
+      tooltip = 'Sincronizado · ${session?.storeName ?? 'Nube'}';
+      icon = Icon(Icons.cloud_done_outlined, size: 21, color: tokens.success);
+    }
+
+    return IconButton(
+      key: const Key('btn_cloud_sync'),
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      icon: icon,
+      onPressed: () {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CloudSyncScreen(appState: appState),
           ),
         );
       },
