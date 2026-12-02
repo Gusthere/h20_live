@@ -3,7 +3,7 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 
 ## Estado actual
 - v1 con **inventario híbrido de doble tanque** implementada y verificada (`flutter analyze` limpio, pruebas pasando).
-- Módulos listos: Dashboard (tanques independientes `raw_water` / `filtered_water` de 1.000 L útiles por defecto, alertas ≤10%, recarga cisterna, filtrado 1:1, historial `tank_logs`, cámara guiada 1.0x + linterna + burbuja ±2° + auto-detección circular + calibración 2 puntos 1/r, galería de custodia), POS rápido, Pendientes/Clientes, Reportes y Configuración (capacidades, alertas, merma enjuague en ml, precios, tasa BCV/manual, Pago Móvil/QR).
+- Módulos listos: Dashboard (tanques independientes `raw_water` / `filtered_water` de 1.000 L útiles por defecto, alertas ≤10% con notificación nativa Android en Tanque 2, recarga visual Calle/Cisterna, filtrado 1:1 visual, historial `tank_logs`, cámara guiada 1.0x + linterna + burbuja ±2° + auto-detección circular + calibración única compartida 1/r, galería de custodia con entrega parcial/cambio de estado/cobro con ajuste efectivo), POS rápido (reagrupación de botellones, Vacío/Lleno en pagado/sin pagar en local), Pendientes/Clientes (conteo por botellones fiados, eliminar deuda por error), Reportes y Configuración.
 
 ## Decisiones (y por qué)
 - `sqflite` detrás de `AppRepository` + `InMemoryAppRepository`: permite Fase 1 100% offline con UUIDs y timestamps listos para Supabase (Fase 2), y tests rápidos sin dependencias nativas.
