@@ -18,8 +18,8 @@ Esta carpeta contiene el esquema SQL, políticas de seguridad (RLS), RPCs de sin
 3. En **GitHub → `Gusthere/h20_live` → Settings → Secrets and variables → Actions**, agrega:
    - `SUPABASE_ACCESS_TOKEN`
    - `SUPABASE_PROD_PROJECT_REF` *(el ID de 20 letras de la URL de tu proyecto)*
-   - `SUPABASE_PROD_DB_PASSWORD` *(la contraseña de PostgreSQL que elegiste al crear el proyecto)*
-   - *(Opcional para `develop`)* `SUPABASE_STAGING_PROJECT_REF` y `SUPABASE_STAGING_DB_PASSWORD`
+   - `SUPABASE_PROD_DB_URL` *(URI del **Session pooler** en puerto **5432** — IPv4 compatible con GitHub Actions — copiado desde Supabase → **Connect → Session pooler**)*
+   - *(Opcional para `develop`)* `SUPABASE_STAGING_PROJECT_REF` y `SUPABASE_STAGING_DB_URL`
 4. *(Para alertas Push de Agua Cruda al Administrador — Etapa 2.4)* En **Supabase → Edge Functions → Secrets**, agrega:
    - `FCM_SERVICE_ACCOUNT_JSON` *(el JSON de cuenta de servicio de Firebase Cloud Messaging)*.
 
