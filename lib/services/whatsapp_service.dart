@@ -108,6 +108,25 @@ class WhatsAppService {
     return buffer.toString().trim();
   }
 
+  /// Formatea el aviso predeterminado por WhatsApp para informar al cliente
+  /// que sus botellones dejados en el local ya están llenos y listos para retirar.
+  static String buildJugReadyForPickupMessage({
+    required Customer? customer,
+    required OrderItem item,
+  }) {
+    final greeting = (customer != null && customer.name.trim().isNotEmpty)
+        ? 'Hola *${customer.name.trim()}* 👋'
+        : 'Hola 👋';
+    final jugWord = item.quantity == 1 ? 'botellón' : 'botellones';
+    final verb = item.quantity == 1
+        ? 'ya está *lleno y listo*'
+        : 'ya están *llenos y listos*';
+    return '$greeting\n'
+        'Te avisamos desde *H2O Live* que tu pedido de '
+        '*${item.quantity} $jugWord (${item.product.shortLabel})* '
+        '$verb para retirar en el local. 💧';
+  }
+
   /// Formatea el estado de cuenta individual de un cliente para recordatorio por WhatsApp.
   static String buildCustomerDebtMessage({
     required Customer customer,

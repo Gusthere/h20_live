@@ -188,6 +188,23 @@ class InMemoryAppRepository implements AppRepository {
   }
 
   @override
+  Future<void> insertOrderItem(OrderItem item) async {
+    _items[item.id] = item;
+  }
+
+  @override
+  Future<void> deleteOrderItem(String itemId) async {
+    final removed = _items.remove(itemId);
+    if (removed != null) {
+      final hasMoreItems = _items.values.any((i) => i.orderId == removed.orderId);
+      final hasPayments = _payments.values.any((p) => p.orderId == removed.orderId);
+      if (!hasMoreItems && !hasPayments) {
+        _orders.remove(removed.orderId);
+      }
+    }
+  }
+
+  @override
   Future<void> settleDebtItem({
     required OrderItem updatedItem,
     required SaleOrder settlementOrder,

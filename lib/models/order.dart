@@ -169,12 +169,15 @@ class OrderItem {
     bool? isPaid,
     bool? isDelivered,
     bool? jugIsFilled,
+    bool clearJugIsFilled = false,
     String? photoPath,
     bool clearPhotoPath = false,
     DateTime? createdAt,
     DateTime? updatedAt,
     DateTime? paidAt,
+    bool clearPaidAt = false,
     DateTime? deliveredAt,
+    bool clearDeliveredAt = false,
   }) {
     return OrderItem(
       id: id ?? this.id,
@@ -188,12 +191,12 @@ class OrderItem {
       exchangeRateAtSale: exchangeRateAtSale ?? this.exchangeRateAtSale,
       isPaid: isPaid ?? this.isPaid,
       isDelivered: isDelivered ?? this.isDelivered,
-      jugIsFilled: jugIsFilled ?? this.jugIsFilled,
+      jugIsFilled: clearJugIsFilled ? null : (jugIsFilled ?? this.jugIsFilled),
       photoPath: clearPhotoPath ? null : (photoPath ?? this.photoPath),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
-      paidAt: paidAt ?? this.paidAt,
-      deliveredAt: deliveredAt ?? this.deliveredAt,
+      paidAt: clearPaidAt ? null : (paidAt ?? this.paidAt),
+      deliveredAt: clearDeliveredAt ? null : (deliveredAt ?? this.deliveredAt),
     );
   }
 

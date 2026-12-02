@@ -14,6 +14,7 @@ import '../services/exchange_rate_service.dart';
 import '../services/media_service.dart';
 import '../services/pricing_service.dart';
 import '../services/tank_inventory_service.dart';
+import '../services/tank_notification_service.dart';
 import '../services/whatsapp_service.dart';
 
 /// Línea borrador en el carrito / checkout antes de guardarse como [OrderItem].
@@ -102,6 +103,7 @@ class AppState extends ChangeNotifier {
 
   bool _isLoading = true;
   bool _isSyncingRate = false;
+  bool _wasFilteredTankLow = false;
   String? _rateStatusNote;
   Timer? _tankSaveDebounce;
   final ValueNotifier<AppThemePreference> themePreferenceNotifier =
@@ -146,6 +148,7 @@ class AppState extends ChangeNotifier {
 
     await _repository.init();
     await _reloadAll();
+    _wasFilteredTankLow = _filteredTank.isLow;
 
     _isLoading = false;
     notifyListeners();
@@ -153,6 +156,7 @@ class AppState extends ChangeNotifier {
     if (fetchRateOnStartup) {
       // Consulta solo 1 vez al día en segundo plano sin bloquear el arranque.
       checkDailyExchangeRateIfNeeded();
+      TankNotificationService.requestPermissionIfNeeded();
     }
   }
 
@@ -196,6 +200,20 @@ class AppState extends ChangeNotifier {
     _orders = await _repository.getOrders();
     _items = await _repository.getOrderItems();
     _payments = await _repository.getOrderPayments();
+
+    if (!_isLoading) {
+      final nowLow = _filteredTank.isLow;
+      if (!_wasFilteredTankLow && nowLow) {
+        unawaited(
+          TankNotificationService.notifyFilteredTankLow(
+            percent: _filteredTank.fillPercentRounded,
+            liters: _filteredTank.currentLiters,
+            thresholdPercent: _filteredTank.lowAlertPercent,
+          ),
+        );
+      }
+      _wasFilteredTankLow = nowLow;
+    }
   }
 
   // --- Tasa de Cambio y Configuración ---
@@ -595,6 +613,42 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  Future<void> _restoreFilteredWaterForItems({
+    required Iterable<OrderItem> items,
+    required String referenceOrderId,
+    required DateTime now,
+    required String notes,
+  }) async {
+    final breakdown = TankInventoryService.calculateDeductionForItems(
+      items: items,
+      bottleRinseWasteMl: _settings.bottleRinseWasteMl,
+    );
+    if (breakdown.totalLiters <= 0) return;
+
+    final previous = _filteredTank.currentLiters;
+    final updatedFiltered = _filteredTank.copyWith(
+      currentLiters: previous + breakdown.totalLiters,
+      updatedAt: now,
+    );
+    final actualDelta = updatedFiltered.currentLiters - previous;
+    if (actualDelta <= 0) return;
+
+    final log = TankLog(
+      id: _uuid.v4(),
+      tankId: TankId.filteredWater,
+      movementType: TankMovementType.manualAdjust,
+      deltaLiters: actualDelta,
+      resultingLiters: updatedFiltered.currentLiters,
+      referenceOrderId: referenceOrderId,
+      notes: notes,
+      createdAt: now,
+    );
+    await _repository.saveTankUpdatesWithLogs(
+      tanks: [updatedFiltered],
+      logs: [log],
+    );
+  }
+
   // --- Clientes ---
 
   Customer? customerById(String? id) {
@@ -822,6 +876,302 @@ class AppState extends ChangeNotifier {
       );
     }
     await _mediaService.deleteCustodyPhoto(photoToDelete);
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Entrega total o parcial de un grupo de botellones pendientes.
+  ///
+  /// - Si [deliveredQuantity] >= `item.quantity`, ejecuta entrega total y purga la foto.
+  /// - Si `1 <= deliveredQuantity < item.quantity`, reduce el grupo pendiente restante
+  ///   (reemplazando su foto y borrando la anterior si [newRemainingPhotoPath] se provee)
+  ///   y crea el registro entregado, descontando solo las unidades entregadas si faltaba
+  ///   descontar agua del Tanque 2.
+  Future<void> deliverOrderItemPartial({
+    required String itemId,
+    required int deliveredQuantity,
+    String? newRemainingPhotoPath,
+  }) async {
+    final item = _items.where((i) => i.id == itemId).firstOrNull;
+    if (item == null || item.isDelivered) return;
+    if (deliveredQuantity <= 0) return;
+
+    if (deliveredQuantity >= item.quantity) {
+      await markItemDelivered(itemId);
+      return;
+    }
+
+    final now = DateTime.now();
+    final remainingQty = item.quantity - deliveredQuantity;
+    final oldPhoto = item.photoPath;
+    final hasNewPhoto =
+        newRemainingPhotoPath != null && newRemainingPhotoPath.isNotEmpty;
+
+    final updatedRemaining = item.copyWith(
+      quantity: remainingQty,
+      photoPath: hasNewPhoto ? newRemainingPhotoPath : item.photoPath,
+      updatedAt: now,
+    );
+    final deliveredPart = item.copyWith(
+      id: _uuid.v4(),
+      quantity: deliveredQuantity,
+      isDelivered: true,
+      deliveredAt: now,
+      clearPhotoPath: true,
+      updatedAt: now,
+    );
+
+    await _repository.updateOrderItem(updatedRemaining);
+    await _repository.insertOrderItem(deliveredPart);
+
+    if (TankInventoryService.itemConsumesWaterOnDelivery(item)) {
+      await _deductFilteredWaterForItems(
+        items: [deliveredPart],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Entrega parcial ($deliveredQuantity/${item.quantity} ${item.product.shortLabel})',
+      );
+    }
+
+    if (hasNewPhoto && oldPhoto != null && oldPhoto != newRemainingPhotoPath) {
+      await _mediaService.deleteCustodyPhoto(oldPhoto);
+    }
+
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Reagrupa un ítem pendiente en varios subgrupos (ej. 7 -> [3, 3, 1]) sin alterar
+  /// pagos ni consumo de agua acumulado.
+  Future<void> splitOrderItem({
+    required String itemId,
+    required List<int> groupQuantities,
+  }) async {
+    final item = _items.where((i) => i.id == itemId).firstOrNull;
+    if (item == null) return;
+    final validGroups = groupQuantities.where((q) => q > 0).toList();
+    if (validGroups.length < 2) return;
+    final total = validGroups.fold<int>(0, (sum, q) => sum + q);
+    if (total != item.quantity) {
+      throw ArgumentError('La suma de los grupos ($total) debe ser igual a ${item.quantity}.');
+    }
+
+    final now = DateTime.now();
+    await _repository.updateOrderItem(
+      item.copyWith(quantity: validGroups.first, updatedAt: now),
+    );
+    for (var i = 1; i < validGroups.length; i++) {
+      await _repository.insertOrderItem(
+        item.copyWith(
+          id: _uuid.v4(),
+          quantity: validGroups[i],
+          clearPhotoPath: true,
+          updatedAt: now,
+        ),
+      );
+    }
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Fusiona varios ítems pendientes compatibles (mismo cliente, producto y estado)
+  /// en [primaryItemId], sumando sus cantidades sin alterar pagos ni inventario de agua.
+  Future<void> mergeOrderItems({
+    required String primaryItemId,
+    required List<String> mergeItemIds,
+  }) async {
+    final primary = _items.where((i) => i.id == primaryItemId).firstOrNull;
+    if (primary == null) return;
+
+    final toMerge = _items
+        .where(
+          (i) =>
+              i.id != primary.id &&
+              mergeItemIds.contains(i.id) &&
+              i.customerId == primary.customerId &&
+              i.product == primary.product &&
+              i.status == primary.status &&
+              i.isPaid == primary.isPaid &&
+              i.isDelivered == primary.isDelivered &&
+              i.jugIsFilled == primary.jugIsFilled,
+        )
+        .toList();
+    if (toMerge.isEmpty) return;
+
+    final now = DateTime.now();
+    final totalQty =
+        primary.quantity + toMerge.fold<int>(0, (sum, i) => sum + i.quantity);
+    String? keptPhoto = primary.photoPath;
+    final photosToDelete = <String>[];
+
+    for (final other in toMerge) {
+      if ((keptPhoto == null || keptPhoto.isEmpty) &&
+          other.photoPath != null &&
+          other.photoPath!.isNotEmpty) {
+        keptPhoto = other.photoPath;
+      } else if (other.photoPath != null &&
+          other.photoPath!.isNotEmpty &&
+          other.photoPath != keptPhoto) {
+        photosToDelete.add(other.photoPath!);
+      }
+    }
+
+    await _repository.updateOrderItem(
+      primary.copyWith(
+        quantity: totalQty,
+        photoPath: keptPhoto,
+        updatedAt: now,
+      ),
+    );
+    for (final other in toMerge) {
+      await _repository.deleteOrderItem(other.id);
+    }
+    for (final path in photosToDelete) {
+      await _mediaService.deleteCustodyPhoto(path);
+    }
+
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Cambia el estado especial de un ítem pendiente (por ejemplo de Fiado a
+  /// Envase en local pagado/sin pagar o cambiar entre Vacío y Lleno), aplicando
+  /// automáticamente las implicaciones de pago, foto y Tanque 2 (Agua Filtrada).
+  Future<void> changePendingItemStatus({
+    required String itemId,
+    required OrderItemStatus newStatus,
+    bool? newJugIsFilled,
+    PaymentMethod? paymentMethodIfBecomingPaid,
+    double? receivedBsOverride,
+    double? receivedUsd,
+  }) async {
+    final item = _items.where((i) => i.id == itemId).firstOrNull;
+    if (item == null) return;
+
+    final now = DateTime.now();
+    final hadConsumedWater =
+        item.isDelivered || TankInventoryService.itemConsumesWaterAtCreation(item);
+
+    final newIsPaid = newStatus.isPaidInitially;
+    final newIsDelivered = newStatus.isDeliveredInitially;
+    final supportsFillChoice =
+        newStatus == OrderItemStatus.paidJugAtStore ||
+        newStatus == OrderItemStatus.unpaidJugAtStore;
+    final effectiveFilled = supportsFillChoice
+        ? (newJugIsFilled ??
+              item.jugIsFilled ??
+              (newStatus == OrderItemStatus.paidJugAtStore))
+        : null;
+
+    final shouldClearPhoto = !newStatus.hasPhysicalCustody || newIsDelivered;
+    final photoToDelete = shouldClearPhoto ? item.photoPath : null;
+
+    final updatedItem = item.copyWith(
+      status: newStatus,
+      isPaid: newIsPaid,
+      paidAt: newIsPaid ? (item.paidAt ?? now) : null,
+      clearPaidAt: !newIsPaid,
+      isDelivered: newIsDelivered,
+      deliveredAt: newIsDelivered ? (item.deliveredAt ?? now) : null,
+      clearDeliveredAt: !newIsDelivered,
+      jugIsFilled: effectiveFilled,
+      clearJugIsFilled: !supportsFillChoice,
+      clearPhotoPath: shouldClearPhoto,
+      updatedAt: now,
+    );
+
+    final willConsumeWater =
+        updatedItem.isDelivered ||
+        TankInventoryService.itemConsumesWaterAtCreation(updatedItem);
+
+    if (!item.isPaid && newIsPaid) {
+      if (paymentMethodIfBecomingPaid == null) {
+        throw ArgumentError(
+          'Debes indicar el método de pago al cambiar un pendiente a estado pagado.',
+        );
+      }
+      final expectedBs = PricingService.debtAmountBs(item, _settings);
+      final actualBs =
+          receivedBsOverride ??
+          (paymentMethodIfBecomingPaid == PaymentMethod.cashUsd &&
+                  receivedUsd != null
+              ? PricingService.usdToBs(receivedUsd, _settings.exchangeRateBs)
+              : expectedBs);
+      final orderId = _uuid.v4();
+      final settlementOrder = SaleOrder(
+        id: orderId,
+        customerId: item.customerId,
+        exchangeRateUsed: _settings.exchangeRateBs,
+        totalChargedBs: expectedBs,
+        settledDebtAmountBs: expectedBs,
+        notes: 'Cambio de estado a ${newStatus.shortLabel}',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final payment = OrderPayment(
+        id: _uuid.v4(),
+        orderId: orderId,
+        method: paymentMethodIfBecomingPaid,
+        expectedBs: expectedBs,
+        receivedBs: actualBs,
+        receivedUsd: receivedUsd,
+        exchangeRateUsed: _settings.exchangeRateBs,
+        createdAt: now,
+      );
+      await _repository.settleDebtItem(
+        updatedItem: updatedItem,
+        settlementOrder: settlementOrder,
+        payment: payment,
+      );
+    } else {
+      await _repository.updateOrderItem(updatedItem);
+    }
+
+    if (!hadConsumedWater && willConsumeWater) {
+      await _deductFilteredWaterForItems(
+        items: [updatedItem],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Cambio de estado a ${newStatus.shortLabel}',
+      );
+    } else if (hadConsumedWater && !willConsumeWater) {
+      await _restoreFilteredWaterForItems(
+        items: [item],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Devolución a tanque por cambio de estado (${newStatus.shortLabel})',
+      );
+    }
+
+    if (shouldClearPhoto) {
+      await _mediaService.deleteCustodyPhoto(photoToDelete);
+    }
+
+    await _reloadAll();
+    notifyListeners();
+  }
+
+  /// Elimina una recarga/deuda anotada por error, devolviendo el agua al Tanque 2
+  /// si ya había sido descontada y eliminando su foto local si existía.
+  Future<void> deletePendingDebtItem(String itemId) async {
+    final item = _items.where((i) => i.id == itemId).firstOrNull;
+    if (item == null) return;
+
+    final now = DateTime.now();
+    final hadConsumedWater =
+        item.isDelivered || TankInventoryService.itemConsumesWaterAtCreation(item);
+
+    if (hadConsumedWater) {
+      await _restoreFilteredWaterForItems(
+        items: [item],
+        referenceOrderId: item.orderId,
+        now: now,
+        notes: 'Eliminación de deuda por error (${item.product.shortLabel})',
+      );
+    }
+
+    await _mediaService.deleteCustodyPhoto(item.photoPath);
+    await _repository.deleteOrderItem(itemId);
     await _reloadAll();
     notifyListeners();
   }

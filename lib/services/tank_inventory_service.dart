@@ -56,7 +56,7 @@ class TankInventoryService {
     return switch (item.status) {
       OrderItemStatus.deliveredPaid => true,
       OrderItemStatus.credit => true,
-      OrderItemStatus.paidJugAtStore => true,
+      OrderItemStatus.paidJugAtStore => item.jugIsFilled != false,
       OrderItemStatus.paidJugToBring => false,
       OrderItemStatus.unpaidJugAtStore => item.jugIsFilled == true,
     };

@@ -56,6 +56,12 @@ abstract class AppRepository {
 
   Future<void> updateOrderItem(OrderItem item);
 
+  /// Inserta un nuevo ítem (por ejemplo al dividir/reagrupar o hacer entrega parcial).
+  Future<void> insertOrderItem(OrderItem item);
+
+  /// Elimina un ítem por error (y su orden padre si queda sin ítems ni pagos).
+  Future<void> deleteOrderItem(String itemId);
+
   /// Registra un pago independiente al liquidar un fiado desde Pendientes/Dashboard.
   Future<void> settleDebtItem({
     required OrderItem updatedItem,

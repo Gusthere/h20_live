@@ -567,6 +567,50 @@ class SqliteAppRepository implements AppRepository {
   }
 
   @override
+  Future<void> insertOrderItem(OrderItem item) async {
+    await _database.insert(
+      'order_items',
+      item.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> deleteOrderItem(String itemId) async {
+    await _database.transaction((txn) async {
+      final rows = await txn.query(
+        'order_items',
+        columns: ['order_id'],
+        where: 'id = ?',
+        whereArgs: [itemId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final orderId = rows.first['order_id'] as String?;
+      await txn.delete('order_items', where: 'id = ?', whereArgs: [itemId]);
+      if (orderId != null && orderId.isNotEmpty) {
+        final remainingItems = await txn.query(
+          'order_items',
+          columns: ['id'],
+          where: 'order_id = ?',
+          whereArgs: [orderId],
+          limit: 1,
+        );
+        final remainingPayments = await txn.query(
+          'order_payments',
+          columns: ['id'],
+          where: 'order_id = ?',
+          whereArgs: [orderId],
+          limit: 1,
+        );
+        if (remainingItems.isEmpty && remainingPayments.isEmpty) {
+          await txn.delete('orders', where: 'id = ?', whereArgs: [orderId]);
+        }
+      }
+    });
+  }
+
+  @override
   Future<void> settleDebtItem({
     required OrderItem updatedItem,
     required SaleOrder settlementOrder,
