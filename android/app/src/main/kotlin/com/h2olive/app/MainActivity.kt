@@ -1,4 +1,4 @@
-package com.example.h20_live
+package com.h2olive.app
 
 import android.Manifest
 import android.app.Notification

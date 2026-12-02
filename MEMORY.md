@@ -24,5 +24,5 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - Supabase en producción/staging: usar Session Pooler IPv4 (`--remote="$SUPABASE_DB_URL"` + `--yes` en CLI v3), `GRANT` explícitos de tabla a `authenticated`/`service_role`, y nunca sobrescribir en Pull la tasa BCV reciente con valores viejos/default ni borrar tema, burbuja o calibración fotográfica local.
 
 ## Próximos pasos
-- Etapas 2.1, 2.2 y 2.3 desplegadas y conectadas en Supabase (Staging en `develop`).
+- Etapas 2.1, 2.2 y 2.3 desplegadas y conectadas en Supabase; `applicationId` definitivo `com.h2olive.app` y primer Release `v2.0.0` (`2.0.0+2`) listo para `master`.
 - Siguiente etapa (2.4): registrar token FCM del dispositivo Android en `store_members.fcm_token` para recibir Push remota cuando Agua Cruda baje del umbral.
