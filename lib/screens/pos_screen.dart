@@ -11,6 +11,7 @@ import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/customer_autocomplete.dart';
 import '../widgets/pago_movil_modal.dart';
+import '../widgets/pending_action_modals.dart';
 
 /// Pantalla POS de mostrador optimizada para operar con una sola mano (<5s por venta) (§2.3, §2.4).
 class PosScreen extends StatefulWidget {
@@ -696,20 +697,58 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     });
   }
 
-  void _splitLineOneUnit(int index) {
+  Future<void> _splitLineIntoGroups(int index) async {
     final line = _lines[index];
     if (line.quantity <= 1) return;
+    final groups = await showSplitQuantityModal(
+      context,
+      totalQuantity: line.quantity,
+      productLabel: line.product.shortLabel,
+    );
+    if (groups == null || groups.length < 2 || !mounted) return;
     setState(() {
-      _lines[index] = line.copyWith(quantity: line.quantity - 1);
-      _lines.insert(
-        index + 1,
-        DraftOrderLine(
-          product: line.product,
-          quantity: 1,
-          status: OrderItemStatus.credit,
-        ),
+      _lines[index] = line.copyWith(quantity: groups.first);
+      for (var g = 1; g < groups.length; g++) {
+        _lines.insert(
+          index + g,
+          DraftOrderLine(
+            product: line.product,
+            quantity: groups[g],
+            status: line.status,
+            jugIsFilled: line.jugIsFilled,
+          ),
+        );
+      }
+      _customCashEdited = false;
+      _syncDefaultReceivedFields();
+    });
+  }
+
+  void _mergeDraftLineInto(int draggedIndex, int targetIndex) {
+    if (draggedIndex == targetIndex) return;
+    if (draggedIndex < 0 ||
+        draggedIndex >= _lines.length ||
+        targetIndex < 0 ||
+        targetIndex >= _lines.length) {
+      return;
+    }
+    final dragged = _lines[draggedIndex];
+    final target = _lines[targetIndex];
+    if (dragged.product != target.product ||
+        dragged.status != target.status ||
+        dragged.jugIsFilled != target.jugIsFilled) {
+      return;
+    }
+    final keptPhoto =
+        (target.photoPath != null && target.photoPath!.isNotEmpty)
+        ? target.photoPath
+        : dragged.photoPath;
+    setState(() {
+      _lines[targetIndex] = target.copyWith(
+        quantity: target.quantity + dragged.quantity,
+        photoPath: keptPhoto,
       );
-      _showCustomerPicker = true;
+      _lines.removeAt(draggedIndex);
       _customCashEdited = false;
       _syncDefaultReceivedFields();
     });
@@ -1333,38 +1372,105 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                         ),
                         children: [
                           for (var i = 0; i < _lines.length; i++)
-                            _DraftLineEditor(
-                              line: _lines[i],
-                              onStatusChanged: (newStatus) {
-                                setState(() {
-                                  _lines[i] = _lines[i].copyWith(
-                                    status: newStatus,
-                                    jugIsFilled:
-                                        newStatus ==
-                                            OrderItemStatus.unpaidJugAtStore
-                                        ? (_lines[i].jugIsFilled ?? false)
-                                        : null,
-                                  );
-                                  if (newStatus.requiresCustomer) {
-                                    _showCustomerPicker = true;
-                                  }
-                                  _customCashEdited = false;
-                                  _syncDefaultReceivedFields();
-                                });
+                            DragTarget<int>(
+                              onWillAcceptWithDetails: (details) {
+                                final draggedIdx = details.data;
+                                if (draggedIdx == i ||
+                                    draggedIdx < 0 ||
+                                    draggedIdx >= _lines.length) {
+                                  return false;
+                                }
+                                final dragged = _lines[draggedIdx];
+                                final target = _lines[i];
+                                return dragged.product == target.product &&
+                                    dragged.status == target.status &&
+                                    dragged.jugIsFilled == target.jugIsFilled;
                               },
-                              onJugFilledChanged: (filled) {
-                                setState(() {
-                                  _lines[i] = _lines[i].copyWith(
-                                    jugIsFilled: filled,
-                                  );
-                                });
+                              onAcceptWithDetails: (details) =>
+                                  _mergeDraftLineInto(details.data, i),
+                              builder: (ctx, candidateData, _) {
+                                final isHover = candidateData.isNotEmpty;
+                                final draggedIdx = isHover
+                                    ? candidateData.first
+                                    : null;
+                                final editor = _DraftLineEditor(
+                                  line: _lines[i],
+                                  isDropTarget: isHover,
+                                  dropHint: (isHover &&
+                                          draggedIdx != null &&
+                                          draggedIdx < _lines.length)
+                                      ? 'Soltar para unir (${_lines[draggedIdx].quantity} + ${_lines[i].quantity} = ${_lines[draggedIdx].quantity + _lines[i].quantity})'
+                                      : null,
+                                  onStatusChanged: (newStatus) {
+                                    setState(() {
+                                      _lines[i] = _lines[i].copyWith(
+                                        status: newStatus,
+                                        jugIsFilled:
+                                            newStatus ==
+                                                OrderItemStatus.unpaidJugAtStore
+                                            ? (_lines[i].jugIsFilled ?? false)
+                                            : newStatus ==
+                                                  OrderItemStatus.paidJugAtStore
+                                            ? (_lines[i].jugIsFilled ?? true)
+                                            : null,
+                                      );
+                                      if (newStatus.requiresCustomer) {
+                                        _showCustomerPicker = true;
+                                      }
+                                      _customCashEdited = false;
+                                      _syncDefaultReceivedFields();
+                                    });
+                                  },
+                                  onJugFilledChanged: (filled) {
+                                    setState(() {
+                                      _lines[i] = _lines[i].copyWith(
+                                        jugIsFilled: filled,
+                                      );
+                                    });
+                                  },
+                                  onSplitGroups: _lines[i].quantity > 1
+                                      ? () => _splitLineIntoGroups(i)
+                                      : null,
+                                  onTakePhoto:
+                                      _lines[i].status.hasPhysicalCustody
+                                      ? () => _capturePhotoForLine(i)
+                                      : null,
+                                );
+
+                                return LongPressDraggable<int>(
+                                  data: i,
+                                  delay: const Duration(milliseconds: 220),
+                                  feedback: Material(
+                                    color: Colors.transparent,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.card,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: tokens.primary,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${_lines[i].quantity}x ${_lines[i].product.shortLabel}',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: tokens.ink,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  childWhenDragging: Opacity(
+                                    opacity: 0.35,
+                                    child: editor,
+                                  ),
+                                  child: editor,
+                                );
                               },
-                              onSplitOne: _lines[i].quantity > 1
-                                  ? () => _splitLineOneUnit(i)
-                                  : null,
-                              onTakePhoto: _lines[i].status.hasPhysicalCustody
-                                  ? () => _capturePhotoForLine(i)
-                                  : null,
                             ),
                         ],
                       ),
@@ -1698,15 +1804,19 @@ class _DraftLineEditor extends StatelessWidget {
     required this.line,
     required this.onStatusChanged,
     required this.onJugFilledChanged,
-    this.onSplitOne,
+    this.onSplitGroups,
     this.onTakePhoto,
+    this.isDropTarget = false,
+    this.dropHint,
   });
 
   final DraftOrderLine line;
   final ValueChanged<OrderItemStatus> onStatusChanged;
   final ValueChanged<bool> onJugFilledChanged;
-  final VoidCallback? onSplitOne;
+  final VoidCallback? onSplitGroups;
   final VoidCallback? onTakePhoto;
+  final bool isDropTarget;
+  final String? dropHint;
 
   @override
   Widget build(BuildContext context) {
@@ -1715,17 +1825,44 @@ class _DraftLineEditor extends StatelessWidget {
         line.photoPath != null &&
         line.photoPath!.isNotEmpty &&
         File(line.photoPath!).existsSync();
+    final supportsFillChoice =
+        line.status == OrderItemStatus.unpaidJugAtStore ||
+        line.status == OrderItemStatus.paidJugAtStore;
+    final defaultFilled = line.status == OrderItemStatus.paidJugAtStore;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: tokens.neutralTint,
+        color: isDropTarget ? tokens.refillTint : tokens.neutralTint,
         borderRadius: BorderRadius.circular(10),
+        border: isDropTarget
+            ? Border.all(color: tokens.primary, width: 2)
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (dropHint != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: tokens.primary,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                dropHint!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
           Row(
             children: [
               Expanded(
@@ -1737,13 +1874,14 @@ class _DraftLineEditor extends StatelessWidget {
                   ),
                 ),
               ),
-              if (onSplitOne != null)
-                TextButton(
-                  onPressed: onSplitOne,
+              if (onSplitGroups != null)
+                TextButton.icon(
+                  onPressed: onSplitGroups,
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  child: const Text('Separar 1 ud.'),
+                  icon: const Icon(Icons.call_split_rounded, size: 16),
+                  label: const Text('Dividir'),
                 ),
             ],
           ),
@@ -1764,14 +1902,14 @@ class _DraftLineEditor extends StatelessWidget {
               if (s != null) onStatusChanged(s);
             },
           ),
-          if (line.status == OrderItemStatus.unpaidJugAtStore) ...[
+          if (supportsFillChoice) ...[
             const SizedBox(height: 8),
             SegmentedButton<bool>(
               segments: const [
                 ButtonSegment(value: false, label: Text('Vacío')),
                 ButtonSegment(value: true, label: Text('Lleno')),
               ],
-              selected: {line.jugIsFilled ?? false},
+              selected: {line.jugIsFilled ?? defaultFilled},
               onSelectionChanged: (set) => onJugFilledChanged(set.first),
             ),
           ],

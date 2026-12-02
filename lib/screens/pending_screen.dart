@@ -4,11 +4,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/app_theme.dart';
 import '../models/customer.dart';
 import '../models/order.dart';
 import '../models/product.dart';
 import '../services/pricing_service.dart';
 import '../services/whatsapp_service.dart';
+import '../widgets/pending_action_modals.dart';
 
 /// Gestión de fiados pendientes, envases en custodia/por entregar
 /// y directorio de clientes (fusión Merge + recordatorio individual WhatsApp) (§2.4, §2.6B).
@@ -65,33 +67,158 @@ class _DebtsTab extends StatelessWidget {
     return ListView.separated(
       padding: const EdgeInsets.all(14),
       itemCount: debts.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final item = debts[index];
         final customer = appState.customerById(item.customerId);
         final debtBs = PricingService.debtAmountBs(item, appState.settings);
+        final tokens = H2oColors.of(context);
+        final fillTag = item.jugIsFilled == true
+            ? ' · Lleno'
+            : item.jugIsFilled == false
+            ? ' · Vacío'
+            : '';
 
-        return Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-          ),
-          child: ListTile(
-            title: Text(
-              '${customer?.name ?? 'Cliente'} · ${item.quantity}x ${item.product.shortLabel}',
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text(
-              '${item.status.shortLabel} · ${DateFormat('dd/MM/yyyy').format(item.createdAt)}\n'
-              'Monto actual: ${PricingService.formatBs(debtBs)}',
-            ),
-            isThreeLine: true,
-            trailing: FilledButton.tonal(
-              onPressed: () => _settleDebtDialog(context, item, debtBs),
-              child: const Text('Cobrar'),
+        return _MergeablePendingCard(
+          item: item,
+          customerName: customer?.name ?? 'Cliente',
+          appState: appState,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Fila superior: Nombre del cliente + badge cantidad + menú ⋮
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            customer?.name ?? 'Cliente',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.refillTint,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${item.quantity}x ${item.product.shortLabel}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: tokens.primary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${item.status.shortLabel}$fillTag · ${DateFormat('dd/MM/yyyy').format(item.createdAt)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Más opciones',
+                      onSelected: (action) =>
+                          _handleDebtMenuAction(context, item, action),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'status',
+                          child: Text('Cambiar estado'),
+                        ),
+                        if (item.quantity > 1)
+                          const PopupMenuItem(
+                            value: 'split',
+                            child: Text('Dividir en grupos'),
+                          ),
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: Text(
+                            'Eliminar por error',
+                            style: TextStyle(color: tokens.danger),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // Fila inferior: Monto destacado a la izquierda + botón Cobrar a la derecha
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Monto actual',
+                            style: TextStyle(fontSize: 11, color: tokens.muted),
+                          ),
+                          Text(
+                            PricingService.formatBs(debtBs),
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              color: tokens.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: SizedBox(
+                        height: 40,
+                        child: FilledButton.tonal(
+                          onPressed: () async {
+                            final settled = await showSettlePendingModal(
+                              context,
+                              appState: appState,
+                              item: item,
+                              defaultDeliver: !item.isDelivered,
+                            );
+                            if (settled && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Pendiente liquidado correctamente.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: const Text('Cobrar'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         );
@@ -99,61 +226,75 @@ class _DebtsTab extends StatelessWidget {
     );
   }
 
-  Future<void> _settleDebtDialog(
+  Future<void> _handleDebtMenuAction(
     BuildContext context,
     OrderItem item,
-    double amountBs,
+    String action,
   ) async {
-    var alsoDeliver = !item.isDelivered;
-    final selectedMethod = await showModalBottomSheet<PaymentMethod>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Liquidar pendiente · ${PricingService.formatBs(amountBs)}',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (!item.isDelivered)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: alsoDeliver,
-                    title: const Text('Marcar también como entregado'),
-                    onChanged: (v) =>
-                        setModalState(() => alsoDeliver = v ?? true),
-                  ),
-                const SizedBox(height: 6),
-                for (final method in PaymentMethod.values)
-                  ListTile(
-                    title: Text(method.label),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(ctx).pop(method),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (selectedMethod == null) return;
-    await appState.settlePendingItem(
-      itemId: item.id,
-      method: selectedMethod,
-      alsoMarkDelivered: alsoDeliver,
-    );
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pendiente liquidado correctamente.')),
+    if (action == 'status') {
+      final changed = await showChangeItemStatusModal(
+        context,
+        appState: appState,
+        item: item,
       );
+      if (changed && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Estado actualizado correctamente.')),
+        );
+      }
+    } else if (action == 'split') {
+      final groups = await showSplitQuantityModal(
+        context,
+        totalQuantity: item.quantity,
+        productLabel: item.product.shortLabel,
+      );
+      if (groups != null) {
+        await appState.splitOrderItem(
+          itemId: item.id,
+          groupQuantities: groups,
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Reagrupado en: ${groups.join(' + ')}.'),
+            ),
+          );
+        }
+      }
+    } else if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Eliminar deuda por error'),
+          content: Text(
+            '¿Seguro que deseas eliminar ${item.quantity}x ${item.product.shortLabel}? '
+            'Si ya se había descontado agua del Tanque 2, se devolverá automáticamente.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+              ),
+              child: const Text('Eliminar'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        await appState.deletePendingDebtItem(item.id);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Recarga eliminada de las deudas.'),
+            ),
+          );
+        }
+      }
     }
   }
 }
@@ -175,60 +316,247 @@ class _DeliveriesTab extends StatelessWidget {
     return ListView.separated(
       padding: const EdgeInsets.all(14),
       itemCount: deliveries.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final item = deliveries[index];
         final customer = appState.customerById(item.customerId);
+        final tokens = H2oColors.of(context);
         final hasPhoto =
             item.photoPath != null &&
             item.photoPath!.isNotEmpty &&
             File(item.photoPath!).existsSync();
+        final fillTag = item.jugIsFilled == true
+            ? ' · Lleno'
+            : item.jugIsFilled == false
+            ? ' · Vacío'
+            : '';
 
-        return Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-          ),
-          child: ListTile(
-            leading: hasPhoto
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.file(
-                      File(item.photoPath!),
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                    ),
-                  )
-                : const CircleAvatar(
-                    child: Icon(Icons.local_drink_outlined),
-                  ),
-            title: Text(
-              '${customer?.name ?? 'Cliente'} · ${item.quantity}x ${item.product.shortLabel}',
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text(
-              '${item.status.label}\n'
-              '${item.isPaid ? 'Ya pagado' : 'Aún sin pagar'} · ${DateFormat('dd/MM HH:mm').format(item.createdAt)}',
-            ),
-            isThreeLine: true,
-            trailing: FilledButton.tonal(
-              onPressed: () async {
-                await appState.markItemDelivered(item.id);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Entrega completada (foto local eliminada si existía).',
+        return _MergeablePendingCard(
+          item: item,
+          customerName: customer?.name ?? 'Cliente',
+          appState: appState,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Fila superior: Miniatura/Avatar + Cliente + Producto + Menú ⋮
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (hasPhoto)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(item.photoPath!),
+                          width: 52,
+                          height: 52,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: tokens.refillTint,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.local_drink_outlined,
+                          color: tokens.primary,
+                          size: 26,
+                        ),
+                      ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            customer?.name ?? 'Cliente',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.refillTint,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${item.quantity}x ${item.product.shortLabel}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: tokens.primary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${item.status.shortLabel}$fillTag',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                  );
-                }
-              },
-              child: const Text('Entregado'),
+                    PopupMenuButton<String>(
+                      tooltip: 'Más opciones',
+                      onSelected: (action) async {
+                        if (action == 'status') {
+                          final wasEmpty = item.jugIsFilled == false;
+                          final changed = await showChangeItemStatusModal(
+                            context,
+                            appState: appState,
+                            item: item,
+                          );
+                          if (changed && context.mounted) {
+                            final updated = appState.items
+                                .where((i) => i.id == item.id)
+                                .firstOrNull;
+                            final becameFilled =
+                                wasEmpty && updated?.jugIsFilled == true;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  becameFilled
+                                      ? 'Marcado como lleno. ¿Avisar al cliente?'
+                                      : 'Estado actualizado correctamente.',
+                                ),
+                                action: becameFilled && updated != null
+                                    ? SnackBarAction(
+                                        label: 'WhatsApp',
+                                        onPressed: () =>
+                                            notifyJugReadyForPickup(
+                                              context,
+                                              appState: appState,
+                                              item: updated,
+                                            ),
+                                      )
+                                    : null,
+                              ),
+                            );
+                          }
+                        } else if (action == 'notify_ready') {
+                          await notifyJugReadyForPickup(
+                            context,
+                            appState: appState,
+                            item: item,
+                          );
+                        } else if (action == 'split') {
+                          final groups = await showSplitQuantityModal(
+                            context,
+                            totalQuantity: item.quantity,
+                            productLabel: item.product.shortLabel,
+                          );
+                          if (groups != null) {
+                            await appState.splitOrderItem(
+                              itemId: item.id,
+                              groupQuantities: groups,
+                            );
+                          }
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        if (item.status.hasPhysicalCustody)
+                          const PopupMenuItem(
+                            value: 'notify_ready',
+                            child: Text('Avisar por WhatsApp (listos)'),
+                          ),
+                        const PopupMenuItem(
+                          value: 'status',
+                          child: Text('Cambiar estado / Vacío-Lleno'),
+                        ),
+                        if (item.quantity > 1)
+                          const PopupMenuItem(
+                            value: 'split',
+                            child: Text('Dividir en grupos'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // Fila inferior: Estado de pago + fecha a la izquierda, botón Entregado a la derecha
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: item.isPaid
+                                  ? tokens.success
+                                  : tokens.danger,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '${item.isPaid ? 'Ya pagado' : 'Aún sin pagar'} · ${DateFormat('dd/MM HH:mm').format(item.createdAt)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: SizedBox(
+                        height: 40,
+                        child: FilledButton.tonal(
+                          onPressed: () async {
+                            final done = await showDeliverItemModal(
+                              context,
+                              appState: appState,
+                              item: item,
+                            );
+                            if (done && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Entrega registrada correctamente.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: const Text('Entregado'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         );
@@ -298,6 +626,10 @@ class _CustomersTabState extends State<_CustomersTab> {
                     final customer = customers[index];
                     final debtItems = widget.appState
                         .pendingDebtItemsForCustomer(customer.id);
+                    final totalDebtUnits = debtItems.fold<int>(
+                      0,
+                      (sum, i) => sum + i.quantity,
+                    );
                     final totalDebt = widget.appState.totalDebtForCustomer(
                       customer.id,
                     );
@@ -317,7 +649,7 @@ class _CustomersTabState extends State<_CustomersTab> {
                         ),
                         subtitle: Text(
                           totalDebt > 0
-                              ? 'Debe ${PricingService.formatBs(totalDebt)} (${debtItems.length} pendientes)'
+                              ? 'Debe ${PricingService.formatBs(totalDebt)} ($totalDebtUnits ${totalDebtUnits == 1 ? 'botellón' : 'botellones'})'
                               : (customer.phone.isNotEmpty
                                     ? customer.phone
                                     : 'Sin deudas activas'),
@@ -404,71 +736,18 @@ class _CustomersTabState extends State<_CustomersTab> {
     BuildContext context, {
     Customer? existing,
   }) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
-    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
-
-    final saved = await showDialog<bool>(
+    final result = await showDialog<_CustomerDraftResult>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'Nuevo cliente' : 'Editar cliente'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Nombre o apodo',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: phoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Teléfono WhatsApp (opcional)',
-                hintText: 'Ej. 04141234567',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: notesCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Notas (opcional)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (nameCtrl.text.trim().isEmpty) return;
-              Navigator.of(ctx).pop(true);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+      builder: (_) => _CustomerEditorDialog(existing: existing),
     );
-
-    if (saved == true) {
+    if (result != null) {
       await widget.appState.upsertCustomer(
         id: existing?.id,
-        name: nameCtrl.text,
-        phone: phoneCtrl.text,
-        notes: notesCtrl.text,
+        name: result.name,
+        phone: result.phone,
+        notes: result.notes,
       );
     }
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
-    notesCtrl.dispose();
   }
 
   /// Herramienta de Fusión de Clientes (Merge §2.4).
@@ -551,5 +830,257 @@ class _CustomersTabState extends State<_CustomersTab> {
         );
       }
     }
+  }
+}
+
+/// Tarjeta arrastrable con pulsación larga (`LongPressDraggable`) + receptor
+/// (`DragTarget`) para fusionar dos grupos compatibles soltando uno encima del otro.
+class _MergeablePendingCard extends StatelessWidget {
+  const _MergeablePendingCard({
+    required this.item,
+    required this.customerName,
+    required this.appState,
+    required this.child,
+  });
+
+  final OrderItem item;
+  final String customerName;
+  final AppState appState;
+  final Widget child;
+
+  bool _isCompatible(OrderItem dragged) {
+    return dragged.id != item.id &&
+        dragged.customerId == item.customerId &&
+        dragged.product == item.product &&
+        dragged.status == item.status &&
+        dragged.isPaid == item.isPaid &&
+        dragged.isDelivered == item.isDelivered &&
+        dragged.jugIsFilled == item.jugIsFilled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+
+    return DragTarget<OrderItem>(
+      onWillAcceptWithDetails: (details) => _isCompatible(details.data),
+      onAcceptWithDetails: (details) async {
+        final dragged = details.data;
+        final totalQty = item.quantity + dragged.quantity;
+        await appState.mergeOrderItems(
+          primaryItemId: item.id,
+          mergeItemIds: [dragged.id],
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Grupos fusionados: ${totalQty}x ${item.product.shortLabel}',
+              ),
+            ),
+          );
+        }
+      },
+      builder: (context, candidateData, rejectedData) {
+        final isHovered = candidateData.isNotEmpty;
+        final dragged = isHovered ? candidateData.first : null;
+
+        final card = Card(
+          elevation: isHovered ? 2 : 0,
+          color: isHovered ? tokens.refillTint : null,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: isHovered ? tokens.primary : tokens.border,
+              width: isHovered ? 2.2 : 1.0,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isHovered && dragged != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.primary,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(12),
+                    ),
+                  ),
+                  child: Text(
+                    'Soltar aquí para unir (${dragged.quantity} + ${item.quantity} = ${dragged.quantity + item.quantity})',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              child,
+            ],
+          ),
+        );
+
+        return LongPressDraggable<OrderItem>(
+          data: item,
+          delay: const Duration(milliseconds: 220),
+          feedback: Material(
+            color: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: tokens.primary, width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      blurRadius: 12,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.drag_indicator_rounded, color: tokens.primary),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '$customerName · ${item.quantity}x ${item.product.shortLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(opacity: 0.35, child: card),
+          child: card,
+        );
+      },
+    );
+  }
+}
+
+class _CustomerDraftResult {
+  const _CustomerDraftResult({
+    required this.name,
+    required this.phone,
+    required this.notes,
+  });
+
+  final String name;
+  final String phone;
+  final String notes;
+}
+
+/// Diálogo con estado propio para gestionar el ciclo de vida de sus
+/// `TextEditingController` sin disponerlos antes de que termine la animación de cierre.
+class _CustomerEditorDialog extends StatefulWidget {
+  const _CustomerEditorDialog({this.existing});
+
+  final Customer? existing;
+
+  @override
+  State<_CustomerEditorDialog> createState() => _CustomerEditorDialogState();
+}
+
+class _CustomerEditorDialogState extends State<_CustomerEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _notesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
+    _phoneCtrl = TextEditingController(text: widget.existing?.phone ?? '');
+    _notesCtrl = TextEditingController(text: widget.existing?.notes ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? 'Nuevo cliente' : 'Editar cliente',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Nombre o apodo',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Teléfono WhatsApp (opcional)',
+                hintText: 'Ej. 04141234567',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _notesCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Notas (opcional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            Navigator.of(context).pop(
+              _CustomerDraftResult(
+                name: name,
+                phone: _phoneCtrl.text.trim(),
+                notes: _notesCtrl.text.trim(),
+              ),
+            );
+          },
+          child: const Text('Guardar'),
+        ),
+      ],
+    );
   }
 }

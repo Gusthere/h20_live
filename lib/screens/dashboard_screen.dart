@@ -12,6 +12,7 @@ import '../services/pricing_service.dart';
 import '../services/tank_inventory_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/cylindrical_tank.dart';
+import '../widgets/pending_action_modals.dart';
 import 'tank_photo_measure_screen.dart';
 
 /// Pantalla principal: resumen del día, tanques cilíndricos interactivos
@@ -1089,9 +1090,12 @@ class _CustodyCard extends StatelessWidget {
     final statusColor = item.isPaid
         ? const Color(0xFF2E7D32)
         : const Color(0xFFC62828);
-    final statusText = item.isPaid
-        ? 'PAGADO'
-        : 'SIN PAGAR${item.jugIsFilled == true ? ' (Lleno)' : item.jugIsFilled == false ? ' (Vacío)' : ''}';
+    final fillSuffix = item.jugIsFilled == true
+        ? ' (Lleno)'
+        : item.jugIsFilled == false
+        ? ' (Vacío)'
+        : '';
+    final statusText = '${item.isPaid ? 'PAGADO' : 'SIN PAGAR'}$fillSuffix';
 
     return SizedBox(
       width: 195,
@@ -1146,6 +1150,92 @@ class _CustodyCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      shape: const CircleBorder(),
+                      child: PopupMenuButton<String>(
+                        padding: EdgeInsets.zero,
+                        iconSize: 18,
+                        icon: const Icon(
+                          Icons.more_vert_rounded,
+                          color: Colors.white,
+                        ),
+                        onSelected: (action) async {
+                          if (action == 'notify_ready') {
+                            await notifyJugReadyForPickup(
+                              context,
+                              appState: appState,
+                              item: item,
+                            );
+                          } else if (action == 'status') {
+                            final wasEmpty = item.jugIsFilled == false;
+                            final changed = await showChangeItemStatusModal(
+                              context,
+                              appState: appState,
+                              item: item,
+                            );
+                            if (changed && context.mounted) {
+                              final updated = appState.items
+                                  .where((i) => i.id == item.id)
+                                  .firstOrNull;
+                              final becameFilled =
+                                  wasEmpty && updated?.jugIsFilled == true;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    becameFilled
+                                        ? 'Marcado como lleno. ¿Avisar al cliente?'
+                                        : 'Estado actualizado.',
+                                  ),
+                                  action: becameFilled && updated != null
+                                      ? SnackBarAction(
+                                          label: 'WhatsApp',
+                                          onPressed: () =>
+                                              notifyJugReadyForPickup(
+                                                context,
+                                                appState: appState,
+                                                item: updated,
+                                              ),
+                                        )
+                                      : null,
+                                ),
+                              );
+                            }
+                          } else if (action == 'split') {
+                            final groups = await showSplitQuantityModal(
+                              context,
+                              totalQuantity: item.quantity,
+                              productLabel: item.product.shortLabel,
+                            );
+                            if (groups != null) {
+                              await appState.splitOrderItem(
+                                itemId: item.id,
+                                groupQuantities: groups,
+                              );
+                            }
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'notify_ready',
+                            child: Text('Avisar por WhatsApp (listos)'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'status',
+                            child: Text('Cambiar estado / Vacío-Lleno'),
+                          ),
+                          if (item.quantity > 1)
+                            const PopupMenuItem(
+                              value: 'split',
+                              child: Text('Dividir en grupos'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1192,57 +1282,29 @@ class _CustodyCard extends StatelessWidget {
 
   Future<void> _handleQuickAction(BuildContext context) async {
     if (item.isPaid) {
-      await appState.markItemDelivered(item.id);
-      if (context.mounted) {
+      final done = await showDeliverItemModal(
+        context,
+        appState: appState,
+        item: item,
+      );
+      if (done && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Botellón entregado y foto local eliminada.'),
-          ),
+          const SnackBar(content: Text('Entrega registrada correctamente.')),
         );
       }
       return;
     }
 
-    final amountBs = PricingService.debtAmountBs(item, appState.settings);
-    final selectedMethod = await showModalBottomSheet<PaymentMethod>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Cobrar y entregar (${PricingService.formatBs(amountBs)})',
-                style: Theme.of(
-                  ctx,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 12),
-              for (final method in PaymentMethod.values)
-                ListTile(
-                  title: Text(method.label),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(ctx).pop(method),
-                ),
-            ],
-          ),
-        ),
-      ),
+    final settled = await showSettlePendingModal(
+      context,
+      appState: appState,
+      item: item,
+      defaultDeliver: true,
     );
-
-    if (selectedMethod == null) return;
-    await appState.settlePendingItem(
-      itemId: item.id,
-      method: selectedMethod,
-      alsoMarkDelivered: true,
-    );
-    if (context.mounted) {
+    if (settled && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Cobrado, entregado y foto local eliminada.'),
+          content: Text('Cobro registrado correctamente.'),
         ),
       );
     }
