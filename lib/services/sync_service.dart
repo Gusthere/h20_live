@@ -290,9 +290,14 @@ class SyncService {
   ) async {
     var totalPulled = 0;
 
+    // Si el administrador acaba de crear el local y aún no sube sus datos locales,
+    // nunca sobrescribimos su configuración ni sus tanques con los defaults vacíos del servidor.
+    final protectUnsyncedAdminLocalState =
+        session.isAdmin && !session.initialUploadDone;
+
     AppSettings? updatedSettings;
     final storeMap = pullResp['store'] as Map<String, dynamic>?;
-    if (storeMap != null) {
+    if (storeMap != null && !protectUnsyncedAdminLocalState) {
       final localSettings = await repository.getSettings();
       String? qrLocalPath = localSettings.pagoMovilQrPath;
       final remoteQrObj = storeMap['pago_movil_qr_object_path'] as String?;
@@ -300,6 +305,37 @@ class SyncService {
         qrLocalPath = await _ensureLocalQrCached(session, remoteQrObj) ?? qrLocalPath;
       }
 
+      final remoteIsManual =
+          (storeMap['is_manual_rate_override'] as bool?) ??
+          localSettings.isManualRateOverride;
+      final remoteRate = (storeMap['exchange_rate_bs'] as num?)?.toDouble();
+      final remoteRateUpdatedAt = DateTime.tryParse(
+        (storeMap['rate_updated_at'] as String?) ?? '',
+      )?.toLocal();
+
+      // Política de tasa de cambio:
+      // - Si el Admin fijó tasa manual (`remoteIsManual == true`), todos la adoptan.
+      // - En modo BCV automático (`remoteIsManual == false`), nunca retrocedemos a una
+      //   tasa vieja o al valor por defecto de 60 Bs. sin `rate_updated_at`: solo
+      //   adoptamos la remota si tiene fecha más reciente que la local.
+      double nextRateBs = localSettings.exchangeRateBs;
+      DateTime? nextRateUpdatedAt = localSettings.rateUpdatedAt;
+      if (remoteIsManual) {
+        if (remoteRate != null && remoteRate > 0) {
+          nextRateBs = remoteRate;
+          nextRateUpdatedAt = remoteRateUpdatedAt ?? nextRateUpdatedAt;
+        }
+      } else if (remoteRate != null &&
+          remoteRate > 0 &&
+          remoteRateUpdatedAt != null &&
+          (localSettings.rateUpdatedAt == null ||
+              remoteRateUpdatedAt.isAfter(localSettings.rateUpdatedAt!))) {
+        nextRateBs = remoteRate;
+        nextRateUpdatedAt = remoteRateUpdatedAt;
+      }
+
+      // Nota: `themePreference` y `floatingBubbleEnabled` son personales por teléfono
+      // y NO se sobrescriben al sincronizar el local.
       updatedSettings = localSettings.copyWith(
         baseRefill20LUsd:
             (storeMap['base_refill_20l_usd'] as num?)?.toDouble() ??
@@ -313,12 +349,9 @@ class SyncService {
         jugOnly20LBs:
             (storeMap['jug_only_20l_bs'] as num?)?.toDouble() ??
             localSettings.jugOnly20LBs,
-        exchangeRateBs:
-            (storeMap['exchange_rate_bs'] as num?)?.toDouble() ??
-            localSettings.exchangeRateBs,
-        isManualRateOverride:
-            (storeMap['is_manual_rate_override'] as bool?) ??
-            localSettings.isManualRateOverride,
+        exchangeRateBs: nextRateBs,
+        isManualRateOverride: remoteIsManual,
+        rateUpdatedAt: nextRateUpdatedAt,
         roundingEnabled:
             (storeMap['rounding_enabled'] as bool?) ??
             localSettings.roundingEnabled,
@@ -356,17 +389,25 @@ class SyncService {
 
     final tanks = <TankEntity>[];
     final rawTanks = pullResp['tanks'];
-    if (rawTanks is List) {
+    if (rawTanks is List && !protectUnsyncedAdminLocalState) {
+      final localTanksList = await repository.getTanks();
+      final localTanksById = {for (final t in localTanksList) t.id: t};
       for (final r in rawTanks.whereType<Map<String, dynamic>>()) {
+        final tankId = TankId.fromCode(r['id'] as String?);
+        final localTank = localTanksById[tankId];
+        // La calibración fotográfica depende de la cámara de cada teléfono;
+        // nunca la borramos con `null` remoto.
         tanks.add(
           TankEntity(
-            id: TankId.fromCode(r['id'] as String?),
+            id: tankId,
             usableCapacityLiters:
                 (r['usable_capacity_liters'] as num?)?.toDouble() ?? 1000.0,
             currentLiters: (r['current_liters'] as num?)?.toDouble() ?? 0.0,
             lowAlertPercent: (r['low_alert_percent'] as num?)?.toInt() ?? 10,
-            calibRMin: (r['calib_r_min'] as num?)?.toDouble(),
-            calibRMax: (r['calib_r_max'] as num?)?.toDouble(),
+            calibRMin:
+                localTank?.calibRMin ?? (r['calib_r_min'] as num?)?.toDouble(),
+            calibRMax:
+                localTank?.calibRMax ?? (r['calib_r_max'] as num?)?.toDouble(),
             updatedAt:
                 DateTime.tryParse((r['updated_at'] as String?) ?? '')
                     ?.toLocal() ??

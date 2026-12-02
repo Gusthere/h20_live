@@ -21,9 +21,8 @@ Memoria del proyecto entre sesiones. Máximo ~50 líneas: resume o elimina lo qu
 - Repo `Gusthere/h20_live` es **público** con Ruleset en `master`/`develop`: nunca empujar directo a esas ramas; trabajar en `feat/...` y abrir PR a `develop`.
 - Hot Restart (`R`) por stdin en tareas en segundo plano no surte efecto en `ABR LX3`; al terminar cambios de código, relanzar automáticamente `flutter run -d AQFSUT5122000673 --no-pub` (cerrando la sesión previa) y avisar al usuario que ya se recargó.
 - En APK `--release`, `android/app/proguard-rules.pro` es obligatorio para que R8 no rompa ML Kit Barcode Scanning (QR). `HomeShell` observa `AppLifecycleState.resumed` para actualizar la tasa BCV y sincronizar con la nube si hay sesión activa.
+- Supabase en producción/staging: usar Session Pooler IPv4 (`--remote="$SUPABASE_DB_URL"` + `--yes` en CLI v3), `GRANT` explícitos de tabla a `authenticated`/`service_role`, y nunca sobrescribir en Pull la tasa BCV reciente con valores viejos/default ni borrar tema, burbuja o calibración fotográfica local.
 
 ## Próximos pasos
-- Etapa 2.1 lista: CI/CD (`ci.yml`, `release.yml`), firma Release, Auto-Updater in-app y skills `release-h2o` + `supabase-migration`.
-- Etapa 2.2 lista: backend Supabase en monorepo (`supabase/migrations/`, Edge Functions `sync-push`/`health`, workflows deploy + keep-alive).
-- Etapa 2.3 lista (en rama `feat/fase2-sync-flutter`): SQLite v7 (`cloud_session` + `sync_outbox`), `SupabaseCloudClient`, `SyncService` (push/pull + fotos/QR Storage + GC nube), `CloudSyncScreen` (login correo/usuario, crear/unirse a local, migración inicial, panel Admin), permisos por rol en UI y 39/39 pruebas pasando.
+- Etapas 2.1, 2.2 y 2.3 desplegadas y conectadas en Supabase (Staging en `develop`).
 - Siguiente etapa (2.4): registrar token FCM del dispositivo Android en `store_members.fcm_token` para recibir Push remota cuando Agua Cruda baje del umbral.

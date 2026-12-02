@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:h20_live/app/app_state.dart';
 import 'package:h20_live/data/in_memory_repository.dart';
+import 'package:h20_live/models/app_settings.dart';
 import 'package:h20_live/models/cloud_sync.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
@@ -32,6 +33,7 @@ class _NoopMediaService implements MediaService {
 CloudSession _buildSession({
   CloudRole role = CloudRole.admin,
   bool allowOperatorDeleteDebt = false,
+  bool initialUploadDone = true,
 }) {
   return CloudSession(
     supabaseUrl: 'https://demo.supabase.co',
@@ -47,7 +49,7 @@ CloudSession _buildSession({
     storeName: 'H2O Centro',
     role: role,
     allowOperatorDeleteDebt: allowOperatorDeleteDebt,
-    initialUploadDone: true,
+    initialUploadDone: initialUploadDone,
     updatedAt: DateTime.now(),
   );
 }
@@ -245,6 +247,7 @@ void main() {
                   'allow_operator_delete_debt': true,
                   'base_refill_20l_usd': 1.5,
                   'exchange_rate_bs': 65.0,
+                  'rate_updated_at': '2026-12-02T11:55:00Z',
                 },
                 'tanks': [
                   {
@@ -385,6 +388,144 @@ void main() {
         final remaining = await repo.getOutboxEvents();
         expect(remaining.length, 1);
         expect(remaining.first.id, 'evt-offline');
+      },
+    );
+
+    test(
+      'en modo BCV nunca revierte una tasa local reciente a 60 Bs. y preserva tema/burbuja/calibracion por dispositivo',
+      () async {
+        final localRateDate = DateTime.utc(2026, 12, 2, 14, 0);
+        final repo = InMemoryAppRepository(
+          initialSettings: AppSettings(
+            exchangeRateBs: 415.25,
+            isManualRateOverride: false,
+            rateUpdatedAt: localRateDate,
+            themePreference: AppThemePreference.dark,
+            floatingBubbleEnabled: true,
+          ),
+        );
+        await repo.saveTank(
+          TankEntity(
+            id: TankId.rawWater,
+            usableCapacityLiters: 1000,
+            currentLiters: 600,
+            calibRMin: 0.22,
+            calibRMax: 0.44,
+            updatedAt: DateTime.now(),
+          ),
+        );
+        await repo.saveCloudSession(_buildSession());
+
+        final mockHttp = MockClient((request) async {
+          if (request.url.path == '/rest/v1/rpc/sync_pull_changes') {
+            return http.Response(
+              jsonEncode({
+                'server_time': '2026-12-02T15:00:00Z',
+                'store': {
+                  'name': 'H2O Life',
+                  'base_refill_20l_usd': 1.25,
+                  'exchange_rate_bs': 60.0,
+                  'is_manual_rate_override': false,
+                  'rate_updated_at': null,
+                },
+                'tanks': [
+                  {
+                    'id': 'raw_water',
+                    'usable_capacity_liters': 1200.0,
+                    'current_liters': 700.0,
+                    'low_alert_percent': 12,
+                    'calib_r_min': null,
+                    'calib_r_max': null,
+                    'updated_at': '2026-12-02T14:55:00Z',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('Unexpected', 500);
+        });
+
+        final syncService = SyncService(
+          repository: repo,
+          cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+        );
+
+        final res = await syncService.syncNow();
+        expect(res.isSuccess, isTrue);
+
+        final settings = await repo.getSettings();
+        // Tasa BCV reciente intacta (no bajó a 60 Bs.), precio compartido sí actualizado
+        expect(settings.exchangeRateBs, 415.25);
+        expect(settings.baseRefill20LUsd, 1.25);
+        // Preferencias personales intactas
+        expect(settings.themePreference, AppThemePreference.dark);
+        expect(settings.floatingBubbleEnabled, isTrue);
+
+        // Capacidad y litros de tanque sincronizados, calibración de cámara preservada
+        final rawTank = (await repo.getTanks()).firstWhere(
+          (t) => t.id == TankId.rawWater,
+        );
+        expect(rawTank.usableCapacityLiters, 1200.0);
+        expect(rawTank.currentLiters, 700.0);
+        expect(rawTank.calibRMin, 0.22);
+        expect(rawTank.calibRMax, 0.44);
+      },
+    );
+
+    test(
+      'admin con initialUploadDone=false no sobrescribe configuracion ni tanques locales con defaults de servidor',
+      () async {
+        final repo = InMemoryAppRepository(
+          initialSettings: const AppSettings(
+            baseRefill20LUsd: 1.40,
+            exchangeRateBs: 420.0,
+            pagoMovilPhone: '04141234567',
+          ),
+        );
+        await repo.saveCloudSession(
+          _buildSession(role: CloudRole.admin, initialUploadDone: false),
+        );
+
+        final mockHttp = MockClient((request) async {
+          if (request.url.path == '/rest/v1/rpc/sync_pull_changes') {
+            return http.Response(
+              jsonEncode({
+                'server_time': '2026-12-02T15:00:00Z',
+                'store': {
+                  'name': 'H2O Life',
+                  'base_refill_20l_usd': 0.75,
+                  'exchange_rate_bs': 60.0,
+                  'is_manual_rate_override': true,
+                  'pago_movil_phone': '',
+                },
+                'tanks': [
+                  {
+                    'id': 'raw_water',
+                    'usable_capacity_liters': 1000.0,
+                    'current_liters': 800.0,
+                    'low_alert_percent': 10,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('Unexpected', 500);
+        });
+
+        final syncService = SyncService(
+          repository: repo,
+          cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+        );
+
+        final res = await syncService.syncNow();
+        expect(res.isSuccess, isTrue);
+
+        final settings = await repo.getSettings();
+        expect(settings.baseRefill20LUsd, 1.40);
+        expect(settings.exchangeRateBs, 420.0);
+        expect(settings.pagoMovilPhone, '04141234567');
       },
     );
   });

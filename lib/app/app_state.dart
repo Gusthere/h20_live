@@ -287,6 +287,13 @@ class AppState extends ChangeNotifier {
       );
       _rateStatusNote = 'Actualizada desde ${result.source}';
       await _repository.saveSettings(_settings);
+      if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+        unawaited(
+          _cloudClient
+              .updateStoreSettings(session: _cloudSession!, settings: _settings)
+              .catchError((_) {}),
+        );
+      }
       return true;
     } finally {
       _isSyncingRate = false;
@@ -303,13 +310,6 @@ class AppState extends ChangeNotifier {
     themePreferenceNotifier.value = preference;
     notifyListeners();
     await _repository.saveSettings(_settings);
-    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
-      unawaited(
-        _cloudClient
-            .updateStoreSettings(session: _cloudSession!, settings: _settings)
-            .catchError((_) {}),
-      );
-    }
   }
 
   Future<void> setManualExchangeRate(double rateBs) async {
@@ -361,6 +361,35 @@ class AppState extends ChangeNotifier {
       await _mediaService.deleteSavedQr(previousPath);
     }
     notifyListeners();
+    if (isCloudConnected &&
+        isStoreAdmin &&
+        _cloudSession != null &&
+        result.croppedPath != null) {
+      final session = _cloudSession!;
+      final localFile = File(result.croppedPath!);
+      unawaited(() async {
+        try {
+          if (localFile.existsSync()) {
+            final bytes = await localFile.readAsBytes();
+            final objectPath = '${session.storeId}/qr.png';
+            final uploaded = await _cloudClient.uploadStorageBytes(
+              session: session,
+              bucket: 'pago_movil_qr',
+              objectPath: objectPath,
+              bytes: bytes,
+              contentType: 'image/png',
+            );
+            if (uploaded) {
+              await _cloudClient.updateStoreSettings(
+                session: session,
+                settings: _settings,
+                qrObjectPath: objectPath,
+              );
+            }
+          }
+        } catch (_) {}
+      }());
+    }
     return result;
   }
 
@@ -373,6 +402,23 @@ class AppState extends ChangeNotifier {
     await _repository.saveSettings(_settings);
     await _mediaService.deleteSavedQr(previousPath);
     notifyListeners();
+    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      final session = _cloudSession!;
+      unawaited(() async {
+        try {
+          await _cloudClient.deleteStorageObject(
+            session: session,
+            bucket: 'pago_movil_qr',
+            objectPath: '${session.storeId}/qr.png',
+          );
+          await _cloudClient.updateStoreSettings(
+            session: session,
+            settings: _settings,
+            clearQrObjectPath: true,
+          );
+        } catch (_) {}
+      }());
+    }
   }
 
   // --- Tanques Cilíndricos e Inventario de Agua ---
@@ -640,6 +686,13 @@ class AppState extends ChangeNotifier {
     await _repository.saveTank(updated);
     await _reloadAll();
     notifyListeners();
+    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      unawaited(
+        _cloudClient
+            .updateTankConfig(session: _cloudSession!, tank: updated)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> _deductFilteredWaterForItems({
@@ -1607,6 +1660,21 @@ class AppState extends ChangeNotifier {
       storeName: storeName,
     );
     await _repository.saveCloudSession(updated);
+    // Sembramos de inmediato la configuración local real del dueño en el nuevo local
+    // para que la nube no conserve valores por defecto (ej. tasa 60 Bs. / $0.75).
+    unawaited(() async {
+      try {
+        await _cloudClient.updateStoreSettings(
+          session: updated,
+          settings: _settings,
+        );
+        await _cloudClient.updateTankConfig(session: updated, tank: _rawTank);
+        await _cloudClient.updateTankConfig(
+          session: updated,
+          tank: _filteredTank,
+        );
+      } catch (_) {}
+    }());
     await _reloadAll();
     notifyListeners();
     await refreshStoreMembers();
@@ -1656,6 +1724,11 @@ class AppState extends ChangeNotifier {
         settings: _settings,
         allowOperatorDeleteDebt: session.allowOperatorDeleteDebt,
         qrObjectPath: qrObj,
+      );
+      await _cloudClient.updateTankConfig(session: session, tank: _rawTank);
+      await _cloudClient.updateTankConfig(
+        session: session,
+        tank: _filteredTank,
       );
     }
 
