@@ -10,14 +10,17 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "h2o_live/floating_bubble"
         private const val NOTIF_CHANNEL = "h2o_live/notifications"
+        private const val UPDATER_CHANNEL = "h2o_live/app_updater"
         private const val TANK_ALERT_CHANNEL_ID = "h2o_tank_alerts"
         private const val TANK_ALERT_NOTIF_ID = 2001
         private const val REQ_POST_NOTIFICATIONS = 4012
@@ -113,6 +116,84 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getAppVersion" -> {
+                        try {
+                            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                packageManager.getPackageInfo(
+                                    packageName,
+                                    PackageManager.PackageInfoFlags.of(0)
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                packageManager.getPackageInfo(packageName, 0)
+                            }
+                            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                pkgInfo.longVersionCode.toInt()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pkgInfo.versionCode
+                            }
+                            result.success(
+                                mapOf(
+                                    "versionName" to (pkgInfo.versionName ?: "1.0.0"),
+                                    "buildNumber" to versionCode
+                                )
+                            )
+                        } catch (_: Exception) {
+                            result.success(mapOf("versionName" to "1.0.0", "buildNumber" to 1))
+                        }
+                    }
+                    "installApk" -> {
+                        val filePath = call.argument<String>("filePath")
+                        if (filePath.isNullOrBlank()) {
+                            result.success("invalid_file")
+                            return@setMethodCallHandler
+                        }
+                        val status = launchApkInstaller(filePath)
+                        result.success(status)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun launchApkInstaller(filePath: String): String {
+        val file = File(filePath)
+        if (!file.exists()) return "file_not_found"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(permIntent)
+            return "needs_permission"
+        }
+
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.update_fileprovider",
+                file
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+            "launched"
+        } catch (_: Exception) {
+            "error"
+        }
     }
 
     private fun showFilteredTankLowNotification(percent: Int, liters: Int, threshold: Int) {

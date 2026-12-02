@@ -9,9 +9,11 @@ import '../app/app_theme.dart';
 import '../models/app_settings.dart';
 import '../models/tank.dart';
 import '../models/venezuelan_banks.dart';
+import '../services/app_update_service.dart';
 import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
+import '../widgets/app_update_dialog.dart';
 
 /// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
 /// con soporte completo para modo claro y oscuro.
@@ -51,6 +53,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late DebtRatePolicy _debtRatePolicy;
   late AppThemePreference _themePreference;
   bool _isProcessingQr = false;
+  bool _isCheckingUpdate = false;
+  InstalledAppVersion _installedVersion = const InstalledAppVersion(
+    versionName: '1.0.0',
+    buildNumber: 1,
+  );
 
   @override
   void initState() {
@@ -134,6 +141,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _floatingBubbleEnabled = s.floatingBubbleEnabled;
     _debtRatePolicy = s.debtRatePolicy;
     _themePreference = s.themePreference;
+    _loadInstalledVersion();
+  }
+
+  Future<void> _loadInstalledVersion() async {
+    final version = await AppUpdateService.getInstalledVersion();
+    if (mounted) setState(() => _installedVersion = version);
+  }
+
+  Future<void> _checkForUpdatesManually() async {
+    if (_isCheckingUpdate) return;
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final update = await AppUpdateService.checkForUpdate();
+      if (!mounted) return;
+      if (update != null) {
+        await showAppUpdateDialog(
+          context,
+          info: update,
+          mandatory: update.isMandatoryFor(_installedVersion.buildNumber),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Ya tienes la última versión disponible (v${_installedVersion.versionName}).',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isCheckingUpdate = false);
+    }
   }
 
   @override
@@ -937,6 +976,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 6. Aplicación y actualizaciones
+            _SettingsCard(
+              icon: Icons.system_update_rounded,
+              title: 'Aplicación y actualizaciones',
+              subtitle:
+                  'Versión instalada: v${_installedVersion.versionName} (build ${_installedVersion.buildNumber})',
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed:
+                      _isCheckingUpdate ? null : _checkForUpdatesManually,
+                  icon: _isCheckingUpdate
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(
+                    _isCheckingUpdate
+                        ? 'Buscando actualizaciones...'
+                        : 'Buscar actualizaciones',
+                  ),
+                ),
               ),
             ),
           ],

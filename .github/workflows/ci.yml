@@ -1,0 +1,40 @@
+name: CI — Verificación H2O Live
+
+on:
+  push:
+    branches: [develop, main, master]
+    paths-ignore:
+      - '**.md'
+      - '.agents/**'
+  pull_request:
+    branches: [develop, main, master]
+    paths-ignore:
+      - '**.md'
+      - '.agents/**'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter_verify:
+    name: Análisis y pruebas Flutter
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Análisis estático
+        run: flutter analyze --no-pub
+
+      - name: Pruebas unitarias y de widgets
+        run: flutter test --no-pub

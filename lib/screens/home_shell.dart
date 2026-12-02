@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
+import '../services/app_update_service.dart';
 import '../services/floating_bubble_service.dart';
 import '../utils/number_formatting.dart';
+import '../widgets/app_update_dialog.dart';
 import '../widgets/h2o_logo_icon.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
@@ -34,6 +38,26 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       Navigator.of(context).popUntil((route) => route.isFirst);
       setState(() => _selectedIndex = 1);
     });
+    _checkUpdatesSilently();
+  }
+
+  Future<void> _checkUpdatesSilently() async {
+    bool isAndroid = false;
+    try {
+      isAndroid = Platform.isAndroid;
+    } catch (_) {}
+    if (!isAndroid) return;
+
+    await AppUpdateService.cleanupOldApks();
+    final installed = await AppUpdateService.getInstalledVersion();
+    final update = await AppUpdateService.checkForUpdate();
+    if (update == null || !mounted) return;
+
+    await showAppUpdateDialog(
+      context,
+      info: update,
+      mandatory: update.isMandatoryFor(installed.buildNumber),
+    );
   }
 
   @override
