@@ -8,12 +8,15 @@ import 'package:h20_live/models/cloud_sync.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
 import 'package:h20_live/models/tank.dart';
+import 'package:h20_live/screens/settings_screen.dart';
 import 'package:h20_live/services/exchange_rate_service.dart';
 import 'package:h20_live/services/media_service.dart';
 import 'package:h20_live/services/supabase_cloud_client.dart';
+import 'package:h20_live/services/supabase_realtime_service.dart';
 import 'package:h20_live/services/sync_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 
 class _NoopMediaService implements MediaService {
   @override
@@ -612,5 +615,271 @@ void main() {
         expect(state.pendingSyncCount, outbox.length);
       },
     );
+
+    test(
+      'reinstalacion con login Admin restaura configuracion, tanques, jugIsFilled y separa reportes Diario vs Semanal',
+      () async {
+        final now = DateTime.now();
+        final threeDaysAgo = now.subtract(const Duration(days: 3));
+        final repo = InMemoryAppRepository();
+
+        final mockHttp = MockClient((request) async {
+          if (request.url.path == '/rest/v1/rpc/resolve_login_email') {
+            return http.Response(jsonEncode('dueno@h2o.test'), 200);
+          }
+          if (request.url.path == '/auth/v1/token') {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'jwt-admin',
+                'refresh_token': 'ref-admin',
+                'expires_in': 3600,
+                'user': {'id': 'uid-admin'},
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/rest/v1/profiles') {
+            return http.Response(
+              jsonEncode([
+                {
+                  'username': 'g_heredia',
+                  'display_name': 'Gustavo',
+                  'email': 'dueno@h2o.test',
+                },
+              ]),
+              200,
+            );
+          }
+          if (request.url.path == '/rest/v1/store_members') {
+            return http.Response(
+              jsonEncode([
+                {
+                  'store_id': 'store-live',
+                  'role': 'admin',
+                  'stores': {
+                    'name': 'H2O Life',
+                    'allow_operator_delete_debt': false,
+                  },
+                },
+              ]),
+              200,
+            );
+          }
+          if (request.url.path == '/rest/v1/rpc/sync_pull_changes') {
+            return http.Response(
+              jsonEncode({
+                'server_time': now.toUtc().toIso8601String(),
+                'store': {
+                  'name': 'H2O Life',
+                  'base_refill_20l_usd': 1.20,
+                  'bottle_1l_bs': 75.0,
+                  'jug_with_refill_20l_bs': 11000.0,
+                  'exchange_rate_bs': 420.0,
+                  'is_manual_rate_override': false,
+                  'rate_updated_at': now.toUtc().toIso8601String(),
+                  'rounding_enabled': true,
+                  'rounding_multiple': 10,
+                  'debt_rate_policy': 'historical',
+                  'cash_tolerance_enabled': true,
+                  'cash_tolerance_bs': 15.0,
+                  'bottle_rinse_waste_ml': 350,
+                  'pago_movil_bank_code': '0134',
+                  'pago_movil_phone': '04141234567',
+                  'pago_movil_doc_type': 'V',
+                  'pago_movil_id_number': '12345678',
+                },
+                'tanks': [
+                  {
+                    'id': 'raw_water',
+                    'usable_capacity_liters': 1500.0,
+                    'current_liters': 920.0,
+                    'low_alert_percent': 15,
+                    'updated_at': now.toUtc().toIso8601String(),
+                  },
+                  {
+                    'id': 'filtered_water',
+                    'usable_capacity_liters': 1200.0,
+                    'current_liters': 640.0,
+                    'low_alert_percent': 20,
+                    'updated_at': now.toUtc().toIso8601String(),
+                  },
+                ],
+                'orders': [
+                  {
+                    'id': 'ord-old',
+                    'exchange_rate_used': 400.0,
+                    'total_charged_bs': 500.0,
+                    'client_created_at': threeDaysAgo.toUtc().toIso8601String(),
+                    'server_received_at': now.toUtc().toIso8601String(),
+                  },
+                  {
+                    'id': 'ord-today',
+                    'exchange_rate_used': 420.0,
+                    'total_charged_bs': 200.0,
+                    'client_created_at': now.toUtc().toIso8601String(),
+                    'server_received_at': now.toUtc().toIso8601String(),
+                  },
+                ],
+                'order_items': [
+                  {
+                    'id': 'item-custody',
+                    'order_id': 'ord-today',
+                    'product_code': 'refill20L',
+                    'quantity': 2,
+                    'status': 'paidJugAtStore',
+                    'unit_price_bs': 100.0,
+                    'exchange_rate_at_sale': 420.0,
+                    'is_paid': true,
+                    'is_delivered': false,
+                    'jug_is_filled': false,
+                    'client_created_at': now.toUtc().toIso8601String(),
+                    'server_received_at': now.toUtc().toIso8601String(),
+                  },
+                ],
+                'order_payments': [
+                  {
+                    'id': 'pay-old',
+                    'order_id': 'ord-old',
+                    'method': 'cashBs',
+                    'expected_bs': 500.0,
+                    'received_bs': 500.0,
+                    'exchange_rate_used': 400.0,
+                    'client_created_at': threeDaysAgo.toUtc().toIso8601String(),
+                    'server_received_at': now.toUtc().toIso8601String(),
+                  },
+                  {
+                    'id': 'pay-today',
+                    'order_id': 'ord-today',
+                    'method': 'pagoMovil',
+                    'expected_bs': 200.0,
+                    'received_bs': 200.0,
+                    'exchange_rate_used': 420.0,
+                    'client_created_at': now.toUtc().toIso8601String(),
+                    'server_received_at': now.toUtc().toIso8601String(),
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode([]), 200);
+        });
+
+        final state = AppState(
+          repository: repo,
+          exchangeRateService: ExchangeRateService(),
+          mediaService: _NoopMediaService(),
+          cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+          enableRealtime: false,
+        );
+        await state.init(fetchRateOnStartup: false);
+
+        await state.signInCloud(
+          supabaseUrl: 'https://demo.supabase.co',
+          supabaseAnonKey: 'sb_publishable_demo',
+          identifier: 'g_heredia',
+          password: 'secret',
+        );
+
+        // No debe mostrar migración inicial al iniciar sesión en un local existente
+        expect(state.cloudSession?.initialUploadDone, isTrue);
+
+        // Configuración completa restaurada
+        expect(state.settings.baseRefill20LUsd, 1.20);
+        expect(state.settings.bottle1LBs, 75.0);
+        expect(state.settings.roundingMultiple, 10);
+        expect(state.settings.bottleRinseWasteMl, 350);
+        expect(state.settings.pagoMovilBankCode, '0134');
+        expect(state.settings.pagoMovilPhone, '04141234567');
+
+        // Ambos tanques restaurados
+        expect(state.rawTank.usableCapacityLiters, 1500.0);
+        expect(state.rawTank.currentLiters, 920.0);
+        expect(state.filteredTank.usableCapacityLiters, 1200.0);
+        expect(state.filteredTank.currentLiters, 640.0);
+
+        // Estado Lleno/Vacío de botellones restaurado
+        expect(state.items.single.jugIsFilled, isFalse);
+
+        // Reporte Diario (200 Bs.) separado correctamente del Semanal (700 Bs.)
+        final daily = state.buildReportSummary(weekly: false, referenceDate: now);
+        final weekly = state.buildReportSummary(weekly: true, referenceDate: now);
+        expect(daily.totalRevenueBs, 200.0);
+        expect(weekly.totalRevenueBs, 700.0);
+      },
+    );
+  });
+
+  group('SupabaseRealtimeService - WebSocket helpers', () {
+    test('construye URI wss, payload phx_join y parsea postgres_changes', () {
+      final uri = SupabaseRealtimeService.buildWebSocketUri(
+        supabaseUrl: 'https://demo.supabase.co/',
+        apiKey: 'sb_publishable_xyz',
+      );
+      expect(uri.scheme, 'wss');
+      expect(uri.path, '/realtime/v1/websocket');
+      expect(uri.queryParameters['apikey'], 'sb_publishable_xyz');
+      expect(uri.queryParameters['vsn'], '1.0.0');
+
+      final join = SupabaseRealtimeService.buildJoinMessage(
+        storeId: 'store-123',
+        accessToken: 'jwt-abc',
+        ref: '1',
+      );
+      expect(join['topic'], 'realtime:h2o_store_store-123');
+      expect(join['event'], 'phx_join');
+      final changes =
+          ((join['payload'] as Map)['config'] as Map)['postgres_changes'] as List;
+      expect(changes.length, 6);
+
+      final table = SupabaseRealtimeService.parseRemoteChangeTable(
+        jsonEncode({
+          'event': 'postgres_changes',
+          'payload': {
+            'data': {'table': 'orders', 'type': 'INSERT'},
+          },
+        }),
+      );
+      expect(table, 'orders');
+
+      final ignored = SupabaseRealtimeService.parseRemoteChangeTable(
+        jsonEncode({'event': 'phx_reply', 'payload': {'status': 'ok'}}),
+      );
+      expect(ignored, isNull);
+    });
+  });
+
+  group('SettingsScreen - Bloqueo visual para Operador', () {
+    testWidgets('muestra Solo lectura y deshabilita campos comerciales para OPERATOR', (
+      tester,
+    ) async {
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.operator));
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+
+      await tester.pumpWidget(
+        MaterialApp(home: SettingsScreen(appState: state)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Solo lectura'), findsWidgets);
+      expect(find.text('Solo lectura (requiere Admin)'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('field_rinse_waste_ml')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final rinseField = tester.widget<TextFormField>(
+        find.byKey(const Key('field_rinse_waste_ml')),
+      );
+      expect(rinseField.enabled, isFalse);
+    });
   });
 }

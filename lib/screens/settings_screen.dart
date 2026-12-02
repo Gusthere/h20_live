@@ -521,6 +521,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: widget.appState.settings.rateUpdatedAt != null
                   ? 'Última actualización: ${DateFormat('dd/MM/yyyy HH:mm').format(widget.appState.settings.rateUpdatedAt!)}'
                   : 'BCV automático con respaldo manual offline',
+              readOnlyBadge: !isAdmin,
               child: Column(
                 children: [
                   Row(
@@ -529,6 +530,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _exchangeRateCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -552,7 +554,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SizedBox(
                         height: 46,
                         child: FilledButton.tonalIcon(
-                          onPressed: widget.appState.isSyncingRate
+                          onPressed: (!isAdmin || widget.appState.isSyncingRate)
                               ? null
                               : _refreshRateApi,
                           icon: const Icon(Icons.sync_rounded, size: 18),
@@ -566,7 +568,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Mantener tasa manual',
                     subtitle: 'No sobrescribir con BCV al abrir la app',
                     value: _isManualRate,
-                    onChanged: (v) => setState(() => _isManualRate = v),
+                    onChanged: isAdmin
+                        ? (v) => setState(() => _isManualRate = v)
+                        : null,
                   ),
                 ],
               ),
@@ -578,6 +582,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.sell_outlined,
               title: 'Precios del catálogo',
               subtitle: '15 L (75%), 10 L (50%) y 5 L (25%) se calculan solos',
+              readOnlyBadge: !isAdmin,
               child: Column(
                 children: [
                   Row(
@@ -586,6 +591,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _base20LUsdCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -604,6 +610,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _bottle1LBsCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -627,6 +634,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _jugWithRefillCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -647,6 +655,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _jugOnlyCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -674,18 +683,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.tune_rounded,
               title: 'Reglas de cobro',
               subtitle: 'Redondeo, política de fiados y sencillo en efectivo',
+              readOnlyBadge: !isAdmin,
               child: Column(
                 children: [
                   _CleanSwitchRow(
                     title: 'Redondeo superior en Bs.',
                     subtitle: 'Ej. múltiplo 5: 37 Bs. → 40 Bs.',
                     value: _roundingEnabled,
-                    onChanged: (v) => setState(() => _roundingEnabled = v),
+                    onChanged: isAdmin
+                        ? (v) => setState(() => _roundingEnabled = v)
+                        : null,
                   ),
                   if (_roundingEnabled) ...[
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _roundingMultCtrl,
+                      enabled: isAdmin,
                       keyboardType: TextInputType.number,
                       inputFormatters: const [
                         ThousandsSeparatorInputFormatter(allowDecimal: false),
@@ -705,13 +718,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Limitar faltante en efectivo',
                     subtitle: 'Si pagan de más siempre se permite',
                     value: _cashToleranceEnabled,
-                    onChanged: (v) =>
-                        setState(() => _cashToleranceEnabled = v),
+                    onChanged: isAdmin
+                        ? (v) => setState(() => _cashToleranceEnabled = v)
+                        : null,
                   ),
                   if (_cashToleranceEnabled) ...[
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _cashToleranceCtrl,
+                      enabled: isAdmin,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -736,11 +751,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? 'Recalcula recargas fiadas con la tasa vigente'
                         : 'Cobra el monto histórico en Bs. del día del fiado',
                     value: _debtRatePolicy == DebtRatePolicy.currentRate,
-                    onChanged: (useCurrent) => setState(() {
-                      _debtRatePolicy = useCurrent
-                          ? DebtRatePolicy.currentRate
-                          : DebtRatePolicy.historical;
-                    }),
+                    onChanged: isAdmin
+                        ? (useCurrent) => setState(() {
+                            _debtRatePolicy = useCurrent
+                                ? DebtRatePolicy.currentRate
+                                : DebtRatePolicy.historical;
+                          })
+                        : null,
                   ),
                 ],
               ),
@@ -753,6 +770,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Tanques y mermas',
               subtitle:
                   'Capacidad útil (0% = corte de succión) y enjuague por botellón',
+              readOnlyBadge: !isAdmin,
               child: Column(
                 children: [
                   Row(
@@ -762,6 +780,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         flex: 3,
                         child: TextFormField(
                           controller: _rawTankCapCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -781,6 +800,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         flex: 2,
                         child: TextFormField(
                           controller: _rawTankAlertCtrl,
+                          enabled: isAdmin,
                           keyboardType: TextInputType.number,
                           inputFormatters: const [
                             ThousandsSeparatorInputFormatter(
@@ -804,6 +824,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         flex: 3,
                         child: TextFormField(
                           controller: _filteredTankCapCtrl,
+                          enabled: isAdmin,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -823,6 +844,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         flex: 2,
                         child: TextFormField(
                           controller: _filteredTankAlertCtrl,
+                          enabled: isAdmin,
                           keyboardType: TextInputType.number,
                           inputFormatters: const [
                             ThousandsSeparatorInputFormatter(
@@ -842,6 +864,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   TextFormField(
                     key: const Key('field_rinse_waste_ml'),
                     controller: _rinseWasteMlCtrl,
+                    enabled: isAdmin,
                     keyboardType: TextInputType.number,
                     inputFormatters: const [
                       ThousandsSeparatorInputFormatter(allowDecimal: false),
@@ -872,6 +895,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.qr_code_2_rounded,
               title: 'Pago Móvil y QR',
               subtitle: 'Se muestran en mostrador y recordatorios de WhatsApp',
+              readOnlyBadge: !isAdmin,
               child: Column(
                 children: [
                   DropdownButtonFormField<String>(
@@ -893,14 +917,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                     ],
-                    onChanged: (value) {
-                      setState(() => _selectedBankCode = value ?? '');
-                    },
+                    onChanged: isAdmin
+                        ? (value) {
+                            setState(() => _selectedBankCode = value ?? '');
+                          }
+                        : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
                     key: const Key('field_pago_movil_phone'),
                     controller: _phoneCtrl,
+                    enabled: isAdmin,
                     keyboardType: TextInputType.phone,
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,
@@ -930,12 +957,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                               )
                               .toList(),
-                          onChanged: (value) {
-                            if (value != null) {
-                              setState(() => _selectedDocType = value);
-                              _formKey.currentState?.validate();
-                            }
-                          },
+                          onChanged: isAdmin
+                              ? (value) {
+                                  if (value != null) {
+                                    setState(() => _selectedDocType = value);
+                                    _formKey.currentState?.validate();
+                                  }
+                                }
+                              : null,
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -943,6 +972,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: TextFormField(
                           key: const Key('field_pago_movil_id_number'),
                           controller: _idNumberCtrl,
+                          enabled: isAdmin,
                           keyboardType: TextInputType.number,
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly,
@@ -1130,12 +1160,14 @@ class _SettingsCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.child,
+    this.readOnlyBadge = false,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final Widget child;
+  final bool readOnlyBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -1162,13 +1194,52 @@ class _SettingsCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: tokens.ink,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.ink,
+                              ),
+                            ),
+                          ),
+                          if (readOnlyBadge) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.neutralTint,
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: tokens.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.lock_outline_rounded,
+                                    size: 11,
+                                    color: tokens.muted,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Solo lectura',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       Text(
                         subtitle,
@@ -1180,7 +1251,10 @@ class _SettingsCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            child,
+            Opacity(
+              opacity: readOnlyBadge ? 0.72 : 1.0,
+              child: child,
+            ),
           ],
         ),
       ),
@@ -1263,7 +1337,7 @@ class _CleanSwitchRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {
