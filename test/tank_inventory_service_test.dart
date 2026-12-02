@@ -186,4 +186,70 @@ void main() {
       );
     });
   });
+
+  group('TankInventoryService - rendimiento de filtración y estimación 20 L', () {
+    test('estima recargas completas de 20 L incluyendo merma de enjuague', () {
+      // 1000 L / (20 + 0.5) = 48.78 -> 48 recargas completas
+      expect(
+        TankInventoryService.estimateRefills20L(
+          availableLiters: 1000,
+          bottleRinseWasteMl: 500,
+        ),
+        48,
+      );
+      // Sin merma: 1000 / 20 = 50 recargas
+      expect(
+        TankInventoryService.estimateRefills20L(
+          availableLiters: 1000,
+          bottleRinseWasteMl: 0,
+        ),
+        50,
+      );
+      expect(
+        TankInventoryService.estimateRefills20L(
+          availableLiters: 10,
+          bottleRinseWasteMl: 500,
+        ),
+        0,
+      );
+    });
+
+    test('calcula consumo de cruda y rechazo con 50% por defecto y rendimiento personalizado', () {
+      final now = DateTime(2026, 12, 2);
+      final raw = TankEntity(
+        id: TankId.rawWater,
+        usableCapacityLiters: 1000,
+        currentLiters: 300,
+        updatedAt: now,
+      );
+      final filtered = TankEntity(
+        id: TankId.filteredWater,
+        usableCapacityLiters: 1000,
+        currentLiters: 500, // espacio libre: 500 L
+        updatedAt: now,
+      );
+
+      // 50% rendimiento: con 300 L de Cruda máximo puede producir 150 L de Filtrada
+      final at50 = TankInventoryService.calculateFiltrationTransfer(
+        requestedFilteredLiters: 200,
+        rawTank: raw,
+        filteredTank: filtered,
+        yieldPercent: 50,
+      );
+      expect(at50.filteredAddedLiters, closeTo(150.0, 1e-6));
+      expect(at50.rawConsumedLiters, closeTo(300.0, 1e-6));
+      expect(at50.rejectionWasteLiters, closeTo(150.0, 1e-6));
+
+      // 80% rendimiento: para +160 L filtrada consume 200 L de cruda y rechaza 40 L
+      final at80 = TankInventoryService.calculateFiltrationTransfer(
+        requestedFilteredLiters: 160,
+        rawTank: raw,
+        filteredTank: filtered,
+        yieldPercent: 80,
+      );
+      expect(at80.filteredAddedLiters, closeTo(160.0, 1e-6));
+      expect(at80.rawConsumedLiters, closeTo(200.0, 1e-6));
+      expect(at80.rejectionWasteLiters, closeTo(40.0, 1e-6));
+    });
+  });
 }
