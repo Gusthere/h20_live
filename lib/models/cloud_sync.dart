@@ -2,6 +2,7 @@ import 'dart:convert';
 
 /// Rol del usuario dentro de un local en la nube (Fase 2).
 enum CloudRole {
+  superadmin('superadmin', 'Superadministrador'),
   admin('admin', 'Administrador'),
   operator('operator', 'Operador');
 
@@ -9,6 +10,9 @@ enum CloudRole {
 
   final String code;
   final String label;
+
+  bool get hasAdminPrivileges =>
+      this == CloudRole.superadmin || this == CloudRole.admin;
 
   static CloudRole fromCode(String? code) {
     return CloudRole.values.firstWhere(
@@ -69,7 +73,9 @@ class CloudSession {
   bool get hasActiveStore =>
       isAuthenticated && storeId != null && storeId!.isNotEmpty;
 
-  bool get isAdmin => hasActiveStore && role == CloudRole.admin;
+  bool get isSuperAdmin => hasActiveStore && role == CloudRole.superadmin;
+
+  bool get isAdmin => hasActiveStore && role.hasAdminPrivileges;
 
   bool get isTokenExpiringSoon {
     if (tokenExpiresAt == null) return false;
@@ -261,6 +267,37 @@ class StoreInviteInfo {
   final DateTime expiresAt;
 }
 
+/// Solicitud temporal (15 min) de traspaso del puesto de Superadministrador.
+class OwnershipTransferInfo {
+  const OwnershipTransferInfo({
+    required this.id,
+    required this.storeId,
+    required this.fromUserId,
+    required this.toUserId,
+    required this.status,
+    required this.expiresAt,
+    this.fromUsername,
+    this.toUsername,
+  });
+
+  final String id;
+  final String storeId;
+  final String fromUserId;
+  final String toUserId;
+  final String status;
+  final DateTime expiresAt;
+  final String? fromUsername;
+  final String? toUsername;
+
+  bool get isPending =>
+      status == 'pending' && expiresAt.isAfter(DateTime.now());
+
+  Duration get remainingTime {
+    final diff = expiresAt.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+}
+
 /// Resumen de un ciclo de sincronización (push + pull).
 class SyncRunResult {
   const SyncRunResult({
@@ -269,6 +306,7 @@ class SyncRunResult {
     this.conflicts = const [],
     this.clockDriftSeconds = 0,
     this.errorMessage,
+    this.membershipRevoked = false,
   });
 
   final int pushedCount;
@@ -276,6 +314,7 @@ class SyncRunResult {
   final List<Map<String, dynamic>> conflicts;
   final int clockDriftSeconds;
   final String? errorMessage;
+  final bool membershipRevoked;
 
-  bool get isSuccess => errorMessage == null;
+  bool get isSuccess => errorMessage == null && !membershipRevoked;
 }

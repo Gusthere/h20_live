@@ -329,7 +329,7 @@ class SupabaseCloudClient {
     return session.copyWith(
       storeId: storeId,
       storeName: storeName.trim(),
-      role: CloudRole.admin,
+      role: CloudRole.superadmin,
       allowOperatorDeleteDebt: false,
       updatedAt: DateTime.now(),
     );
@@ -434,6 +434,246 @@ class SupabaseCloudClient {
     }).toList();
   }
 
+  /// Verifica el rol vigente del usuario en el local (`null` si fue expulsado).
+  Future<CloudRole?> fetchCurrentUserRole(CloudSession session) async {
+    if (!session.hasActiveStore || session.userId == null) return null;
+    final resp = await _client
+        .get(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/store_members?store_id=eq.${session.storeId}&user_id=eq.${session.userId}&select=role&limit=1',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return session.role;
+    final rows = jsonDecode(resp.body);
+    if (rows is! List || rows.isEmpty) return null;
+    final row = rows.first as Map<String, dynamic>;
+    return CloudRole.fromCode(row['role'] as String?);
+  }
+
+  /// Re-autentica con la contraseña actual antes de acciones críticas (ej. traspaso Superadmin).
+  Future<CloudSession> verifyPasswordReauth({
+    required CloudSession session,
+    required String password,
+  }) async {
+    final email = session.email?.trim().toLowerCase() ?? '';
+    if (email.isEmpty || password.isEmpty) {
+      throw const CloudApiException(
+        'Ingresa tu contraseña actual para validar tu identidad.',
+      );
+    }
+    final resp = await _client
+        .post(
+          Uri.parse('${session.supabaseUrl}/auth/v1/token?grant_type=password'),
+          headers: _headers(session.supabaseAnonKey),
+          body: jsonEncode({'email': email, 'password': password}),
+        )
+        .timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw const CloudApiException(
+        'Contraseña incorrecta. Verifica tu identidad e intenta de nuevo.',
+      );
+    }
+
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final expiresIn = (data['expires_in'] as num?)?.toInt() ?? 3600;
+    return session.copyWith(
+      accessToken: data['access_token'] as String? ?? session.accessToken,
+      refreshToken: data['refresh_token'] as String? ?? session.refreshToken,
+      tokenExpiresAt: DateTime.now().add(Duration(seconds: expiresIn)),
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  /// Expulsa a un miembro del local respetando jerarquía (Superadmin a cualquiera; Admin solo a Operador).
+  Future<void> removeStoreMember({
+    required CloudSession session,
+    required String targetUserId,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse('${session.supabaseUrl}/rest/v1/rpc/remove_store_member'),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({
+            'p_store_id': session.storeId,
+            'p_target_user_id': targetUserId,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo expulsar al miembro del local'),
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
+  /// Cambia el rol de un miembro (`admin` ↔ `operator`). Solo Superadmin.
+  Future<void> updateStoreMemberRole({
+    required CloudSession session,
+    required String targetUserId,
+    required CloudRole newRole,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/rpc/update_store_member_role',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({
+            'p_store_id': session.storeId,
+            'p_target_user_id': targetUserId,
+            'p_new_role': newRole.code,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo cambiar el rol del miembro'),
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
+  /// Consulta si existe una solicitud vigente (15 min) de traspaso de Superadministrador.
+  Future<OwnershipTransferInfo?> fetchPendingOwnershipTransfer(
+    CloudSession session,
+  ) async {
+    if (!session.isAdmin) return null;
+    final resp = await _client
+        .get(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/store_ownership_transfers?store_id=eq.${session.storeId}&status=eq.pending&order=created_at.desc&limit=1',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return null;
+    final rows = jsonDecode(resp.body);
+    if (rows is! List || rows.isEmpty) return null;
+    final row = rows.first as Map<String, dynamic>;
+    final expiresAt =
+        DateTime.tryParse((row['expires_at'] as String?) ?? '')?.toLocal() ??
+        DateTime.now().subtract(const Duration(seconds: 1));
+    final info = OwnershipTransferInfo(
+      id: row['id'] as String,
+      storeId: row['store_id'] as String,
+      fromUserId: row['from_user_id'] as String,
+      toUserId: row['to_user_id'] as String,
+      status: (row['status'] as String?) ?? 'pending',
+      expiresAt: expiresAt,
+    );
+    return info.isPending ? info : null;
+  }
+
+  /// Inicia una solicitud de traspaso de Superadministrador (expira en 15 min).
+  Future<OwnershipTransferInfo> requestOwnershipTransfer({
+    required CloudSession session,
+    required String targetUserId,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/rpc/request_ownership_transfer',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({
+            'p_store_id': session.storeId,
+            'p_target_user_id': targetUserId,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo iniciar el traspaso de propiedad'),
+        statusCode: resp.statusCode,
+      );
+    }
+    final map = jsonDecode(resp.body) as Map<String, dynamic>;
+    return OwnershipTransferInfo(
+      id: map['id'] as String,
+      storeId: map['store_id'] as String,
+      fromUserId: map['from_user_id'] as String,
+      toUserId: map['to_user_id'] as String,
+      status: (map['status'] as String?) ?? 'pending',
+      expiresAt:
+          DateTime.tryParse((map['expires_at'] as String?) ?? '')?.toLocal() ??
+          DateTime.now().add(const Duration(minutes: 15)),
+    );
+  }
+
+  /// Acepta una solicitud vigente de traspaso (solo el Admin receptor).
+  Future<void> acceptOwnershipTransfer({
+    required CloudSession session,
+    required String transferId,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/rpc/accept_ownership_transfer',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({'p_transfer_id': transferId}),
+        )
+        .timeout(const Duration(seconds: 12));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo completar el traspaso de propiedad'),
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
+  /// Cancela (o rechaza) una solicitud pendiente de traspaso.
+  Future<void> cancelOwnershipTransfer({
+    required CloudSession session,
+    required String transferId,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/rpc/cancel_ownership_transfer',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({'p_transfer_id': transferId}),
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo cancelar la solicitud de traspaso'),
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
   /// Actualiza la configuración comercial del local en la nube (solo ADMIN).
   Future<void> updateStoreSettings({
     required CloudSession session,
@@ -458,6 +698,7 @@ class SupabaseCloudClient {
       'cash_tolerance_enabled': settings.cashToleranceEnabled,
       'cash_tolerance_bs': settings.cashToleranceBs,
       'bottle_rinse_waste_ml': settings.bottleRinseWasteMl,
+      'filtration_yield_percent': settings.filtrationYieldPercent,
       'pago_movil_bank_code': settings.pagoMovilBankCode,
       'pago_movil_phone': settings.pagoMovilPhone,
       'pago_movil_doc_type': settings.pagoMovilDocType,
