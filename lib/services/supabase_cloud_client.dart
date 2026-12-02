@@ -292,6 +292,9 @@ class SupabaseCloudClient {
             storeName: storeMap?['name'] as String?,
             allowOperatorDeleteDebt:
                 (storeMap?['allow_operator_delete_debt'] as bool?) ?? false,
+            // Al iniciar sesión en un local que YA existe en la nube, prevalecen
+            // siempre los datos de la nube (sin pedir migración inicial local).
+            initialUploadDone: true,
           );
         }
       }

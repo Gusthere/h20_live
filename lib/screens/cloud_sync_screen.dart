@@ -561,6 +561,29 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
                     color: pending == 0 ? tokens.success : tokens.warningBorder,
                   ),
                 ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(
+                      widget.appState.isRealtimeConnected
+                          ? Icons.bolt_rounded
+                          : Icons.sync_rounded,
+                      size: 14,
+                      color: widget.appState.isRealtimeConnected
+                          ? tokens.success
+                          : tokens.muted,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        widget.appState.isRealtimeConnected
+                            ? 'Tiempo real activo (actualiza solo al detectar cambios del local)'
+                            : 'Sincronización automática por cambios y al abrir',
+                        style: TextStyle(fontSize: 11.5, color: tokens.muted),
+                      ),
+                    ),
+                  ],
+                ),
                 if (session.lastPulledAt != null)
                   Text(
                     'Última sincronización: ${DateFormat('dd/MM/yyyy HH:mm').format(session.lastPulledAt!.toLocal())}',
@@ -613,8 +636,10 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
           ),
         ),
 
-        // Migración inicial de datos locales (0 pérdidas)
-        if (!session.initialUploadDone && session.isAdmin) ...[
+        // Migración inicial de datos locales (solo al crear un local nuevo con datos locales previos)
+        if (!session.initialUploadDone &&
+            session.isAdmin &&
+            widget.appState.hasLocalDataToMigrate) ...[
           const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(14),

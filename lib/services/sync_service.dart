@@ -300,9 +300,16 @@ class SyncService {
     if (storeMap != null && !protectUnsyncedAdminLocalState) {
       final localSettings = await repository.getSettings();
       String? qrLocalPath = localSettings.pagoMovilQrPath;
+      var clearLocalQr = false;
+      final hasQrKey = storeMap.containsKey('pago_movil_qr_object_path');
       final remoteQrObj = storeMap['pago_movil_qr_object_path'] as String?;
       if (remoteQrObj != null && remoteQrObj.isNotEmpty) {
-        qrLocalPath = await _ensureLocalQrCached(session, remoteQrObj) ?? qrLocalPath;
+        qrLocalPath =
+            await _ensureLocalQrCached(session, remoteQrObj) ?? qrLocalPath;
+      } else if (hasQrKey &&
+          qrLocalPath != null &&
+          p.basename(qrLocalPath).startsWith('cloud_qr')) {
+        clearLocalQr = true;
       }
 
       final remoteIsManual =
@@ -382,7 +389,8 @@ class SyncService {
         pagoMovilIdNumber:
             (storeMap['pago_movil_id_number'] as String?) ??
             localSettings.pagoMovilIdNumber,
-        pagoMovilQrPath: qrLocalPath,
+        pagoMovilQrPath: clearLocalQr ? null : qrLocalPath,
+        clearQrPath: clearLocalQr,
         updatedAt: DateTime.now(),
       );
     }
@@ -436,8 +444,8 @@ class SyncService {
             notes: (r['notes'] as String?) ?? '',
             createdAt:
                 DateTime.tryParse(
-                  (r['server_received_at'] as String?) ??
-                      (r['client_created_at'] as String?) ??
+                  (r['client_created_at'] as String?) ??
+                      (r['server_received_at'] as String?) ??
                       '',
                 )?.toLocal() ??
                 DateTime.now(),
@@ -489,8 +497,8 @@ class SyncService {
             notes: (r['notes'] as String?) ?? '',
             createdAt:
                 DateTime.tryParse(
-                  (r['server_received_at'] as String?) ??
-                      (r['client_created_at'] as String?) ??
+                  (r['client_created_at'] as String?) ??
+                      (r['server_received_at'] as String?) ??
                       '',
                 )?.toLocal() ??
                 DateTime.now(),
@@ -543,8 +551,8 @@ class SyncService {
             photoPath: localPhotoPath,
             createdAt:
                 DateTime.tryParse(
-                  (r['server_received_at'] as String?) ??
-                      (r['client_created_at'] as String?) ??
+                  (r['client_created_at'] as String?) ??
+                      (r['server_received_at'] as String?) ??
                       '',
                 )?.toLocal() ??
                 DateTime.now(),
@@ -580,8 +588,8 @@ class SyncService {
                 (r['exchange_rate_used'] as num?)?.toDouble() ?? 60.0,
             createdAt:
                 DateTime.tryParse(
-                  (r['server_received_at'] as String?) ??
-                      (r['client_created_at'] as String?) ??
+                  (r['client_created_at'] as String?) ??
+                      (r['server_received_at'] as String?) ??
                       '',
                 )?.toLocal() ??
                 DateTime.now(),
@@ -642,14 +650,34 @@ class SyncService {
       if (!await qrDir.exists()) {
         await qrDir.create(recursive: true);
       }
-      final file = File(p.join(qrDir.path, 'cloud_qr.png'));
       final bytes = await cloudClient.downloadStorageBytes(
         session: session,
         bucket: 'pago_movil_qr',
         objectPath: objectPath,
       );
       if (bytes == null || bytes.isEmpty) return null;
-      await file.writeAsBytes(bytes, flush: true);
+
+      // Nombre basado en hash del contenido para evitar caché obsoleta de Image.file
+      var hash = 2166136261;
+      for (final b in bytes) {
+        hash = ((hash ^ b) * 16777619) & 0xFFFFFFFF;
+      }
+      final fileName = 'cloud_qr_${hash.toRadixString(16)}.png';
+      final file = File(p.join(qrDir.path, fileName));
+      if (!await file.exists()) {
+        await file.writeAsBytes(bytes, flush: true);
+        // Limpiar versiones antiguas `cloud_qr*.png`
+        await for (final entity in qrDir.list()) {
+          if (entity is File) {
+            final name = p.basename(entity.path);
+            if (name.startsWith('cloud_qr') && name != fileName) {
+              try {
+                await entity.delete();
+              } catch (_) {}
+            }
+          }
+        }
+      }
       return file.path;
     } catch (_) {
       return null;

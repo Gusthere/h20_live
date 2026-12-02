@@ -16,6 +16,7 @@ import '../services/exchange_rate_service.dart';
 import '../services/media_service.dart';
 import '../services/pricing_service.dart';
 import '../services/supabase_cloud_client.dart';
+import '../services/supabase_realtime_service.dart';
 import '../services/sync_service.dart';
 import '../services/tank_inventory_service.dart';
 import '../services/tank_notification_service.dart';
@@ -77,18 +78,27 @@ class AppState extends ChangeNotifier {
     required this._exchangeRateService,
     required this._mediaService,
     SupabaseCloudClient? cloudClient,
+    this.enableRealtime = true,
   }) : _cloudClient = cloudClient ?? SupabaseCloudClient() {
     _syncService = SyncService(
       repository: _repository,
       cloudClient: _cloudClient,
     );
+    if (enableRealtime) {
+      _realtimeService = SupabaseRealtimeService(
+        onRemoteChange: _handleRealtimeRemoteChange,
+        onConnectionChanged: (_) => notifyListeners(),
+      );
+    }
   }
 
   final AppRepository _repository;
   final ExchangeRateService _exchangeRateService;
   final MediaService _mediaService;
   final SupabaseCloudClient _cloudClient;
+  final bool enableRealtime;
   late final SyncService _syncService;
+  SupabaseRealtimeService? _realtimeService;
   final Uuid _uuid = const Uuid();
 
   AppSettings _settings = AppSettings(updatedAt: DateTime.now());
@@ -120,16 +130,21 @@ class AppState extends ChangeNotifier {
   CloudSession? _cloudSession;
   int _pendingSyncCount = 0;
   bool _isSyncingCloud = false;
+  bool _isUpdatingQr = false;
   String? _lastSyncError;
   List<StoreMemberInfo> _storeMembers = const [];
   Timer? _tankSaveDebounce;
   final ValueNotifier<AppThemePreference> themePreferenceNotifier =
       ValueNotifier<AppThemePreference>(AppThemePreference.system);
+  final ValueNotifier<String?> remoteUpdateNoticeNotifier =
+      ValueNotifier<String?>(null);
 
   @override
   void dispose() {
     _tankSaveDebounce?.cancel();
+    unawaited(_realtimeService?.dispose());
     themePreferenceNotifier.dispose();
+    remoteUpdateNoticeNotifier.dispose();
     super.dispose();
   }
 
@@ -157,6 +172,9 @@ class AppState extends ChangeNotifier {
       (_cloudSession?.allowOperatorDeleteDebt ?? false);
   int get pendingSyncCount => _pendingSyncCount;
   bool get isSyncingCloud => _isSyncingCloud;
+  bool get isRealtimeConnected => _realtimeService?.isConnected ?? false;
+  bool get hasLocalDataToMigrate =>
+      _customers.isNotEmpty || _orders.isNotEmpty || _items.isNotEmpty;
   String? get lastSyncError => _lastSyncError;
   List<StoreMemberInfo> get storeMembers => List.unmodifiable(_storeMembers);
 
@@ -187,6 +205,7 @@ class AppState extends ChangeNotifier {
       TankNotificationService.requestPermissionIfNeeded();
       if (isCloudConnected) {
         unawaited(syncWithCloud());
+        unawaited(connectRealtimeIfNeeded());
       }
     }
   }
@@ -288,6 +307,7 @@ class AppState extends ChangeNotifier {
       _rateStatusNote = 'Actualizada desde ${result.source}';
       await _repository.saveSettings(_settings);
       if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+        _realtimeService?.suppressLocalEcho();
         unawaited(
           _cloudClient
               .updateStoreSettings(session: _cloudSession!, settings: _settings)
@@ -325,6 +345,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _repository.saveSettings(_settings);
     if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      _realtimeService?.suppressLocalEcho();
       unawaited(
         _cloudClient
             .updateStoreSettings(session: _cloudSession!, settings: _settings)
@@ -339,6 +360,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _repository.saveSettings(_settings);
     if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+      _realtimeService?.suppressLocalEcho();
       unawaited(
         _cloudClient
             .updateStoreSettings(session: _cloudSession!, settings: _settings)
@@ -348,26 +370,29 @@ class AppState extends ChangeNotifier {
   }
 
   Future<QrCropResult> updatePagoMovilQrFromGallery() async {
-    final previousPath = _settings.pagoMovilQrPath;
-    final result = await _mediaService.pickAndAutoCropQr();
-    if (!result.isSuccess) return result;
+    _isUpdatingQr = true;
+    try {
+      final previousPath = _settings.pagoMovilQrPath;
+      final result = await _mediaService.pickAndAutoCropQr();
+      if (!result.isSuccess) return result;
 
-    _settings = _settings.copyWith(
-      pagoMovilQrPath: result.croppedPath,
-      updatedAt: DateTime.now(),
-    );
-    await _repository.saveSettings(_settings);
-    if (previousPath != null && previousPath != result.croppedPath) {
-      await _mediaService.deleteSavedQr(previousPath);
-    }
-    notifyListeners();
-    if (isCloudConnected &&
-        isStoreAdmin &&
-        _cloudSession != null &&
-        result.croppedPath != null) {
-      final session = _cloudSession!;
-      final localFile = File(result.croppedPath!);
-      unawaited(() async {
+      _settings = _settings.copyWith(
+        pagoMovilQrPath: result.croppedPath,
+        updatedAt: DateTime.now(),
+      );
+      await _repository.saveSettings(_settings);
+      if (previousPath != null && previousPath != result.croppedPath) {
+        await _mediaService.deleteSavedQr(previousPath);
+      }
+      notifyListeners();
+
+      if (isCloudConnected &&
+          isStoreAdmin &&
+          _cloudSession != null &&
+          result.croppedPath != null) {
+        final session = _cloudSession!;
+        final localFile = File(result.croppedPath!);
+        _realtimeService?.suppressLocalEcho(const Duration(seconds: 5));
         try {
           if (localFile.existsSync()) {
             final bytes = await localFile.readAsBytes();
@@ -387,24 +412,30 @@ class AppState extends ChangeNotifier {
               );
             }
           }
-        } catch (_) {}
-      }());
+        } catch (_) {
+          // Offline-first: queda guardado localmente aunque no haya red en este instante.
+        }
+      }
+      return result;
+    } finally {
+      _isUpdatingQr = false;
     }
-    return result;
   }
 
   Future<void> removePagoMovilQr() async {
-    final previousPath = _settings.pagoMovilQrPath;
-    _settings = _settings.copyWith(
-      clearQrPath: true,
-      updatedAt: DateTime.now(),
-    );
-    await _repository.saveSettings(_settings);
-    await _mediaService.deleteSavedQr(previousPath);
-    notifyListeners();
-    if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
-      final session = _cloudSession!;
-      unawaited(() async {
+    _isUpdatingQr = true;
+    try {
+      final previousPath = _settings.pagoMovilQrPath;
+      _settings = _settings.copyWith(
+        clearQrPath: true,
+        updatedAt: DateTime.now(),
+      );
+      await _repository.saveSettings(_settings);
+      await _mediaService.deleteSavedQr(previousPath);
+      notifyListeners();
+      if (isCloudConnected && isStoreAdmin && _cloudSession != null) {
+        final session = _cloudSession!;
+        _realtimeService?.suppressLocalEcho(const Duration(seconds: 5));
         try {
           await _cloudClient.deleteStorageObject(
             session: session,
@@ -417,7 +448,9 @@ class AppState extends ChangeNotifier {
             clearQrObjectPath: true,
           );
         } catch (_) {}
-      }());
+      }
+    } finally {
+      _isUpdatingQr = false;
     }
   }
 
@@ -1647,6 +1680,7 @@ class AppState extends ChangeNotifier {
     if (session.hasActiveStore) {
       await syncWithCloud();
       await refreshStoreMembers();
+      unawaited(connectRealtimeIfNeeded());
     }
   }
 
@@ -1655,13 +1689,19 @@ class AppState extends ChangeNotifier {
     if (current == null || !current.isAuthenticated) {
       throw const CloudApiException('Debes iniciar sesión primero.');
     }
-    final updated = await _cloudClient.createStore(
+    var updated = await _cloudClient.createStore(
       session: current,
       storeName: storeName,
     );
+    // Si el dispositivo está vacío (sin clientes ni ventas locales), ya no hace falta
+    // mostrar el banner de migración inicial.
+    if (!hasLocalDataToMigrate) {
+      updated = updated.copyWith(initialUploadDone: true);
+    }
     await _repository.saveCloudSession(updated);
     // Sembramos de inmediato la configuración local real del dueño en el nuevo local
     // para que la nube no conserve valores por defecto (ej. tasa 60 Bs. / $0.75).
+    _realtimeService?.suppressLocalEcho(const Duration(seconds: 5));
     unawaited(() async {
       try {
         await _cloudClient.updateStoreSettings(
@@ -1678,6 +1718,7 @@ class AppState extends ChangeNotifier {
     await _reloadAll();
     notifyListeners();
     await refreshStoreMembers();
+    unawaited(connectRealtimeIfNeeded());
   }
 
   Future<void> joinCloudStore(String inviteCode) async {
@@ -1694,6 +1735,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await syncWithCloud();
     await refreshStoreMembers();
+    unawaited(connectRealtimeIfNeeded());
   }
 
   /// Sube el historial y configuración local actual del teléfono al local en la nube
@@ -1744,21 +1786,56 @@ class AppState extends ChangeNotifier {
     return result;
   }
 
-  Future<SyncRunResult> syncWithCloud() async {
+  Future<void> connectRealtimeIfNeeded() async {
+    final session = _cloudSession;
+    if (!enableRealtime || session == null || !session.hasActiveStore) return;
+    await _realtimeService?.connect(session);
+  }
+
+  Future<void> pauseRealtime() async {
+    await _realtimeService?.disconnect();
+  }
+
+  void _handleRealtimeRemoteChange(String tableName) {
+    if (!isCloudConnected || _isSyncingCloud || _isUpdatingQr) return;
+    unawaited(_syncFromRealtime(tableName));
+  }
+
+  Future<void> _syncFromRealtime(String tableName) async {
+    final result = await syncWithCloud(fromRealtime: true);
+    if (result.isSuccess && (result.pulledCount > 0 || tableName == 'stores' || tableName == 'tanks')) {
+      final label = switch (tableName) {
+        'stores' => 'Configuración del local actualizada desde la nube.',
+        'tanks' => 'Nivel de tanques actualizado desde otro dispositivo.',
+        _ => 'Datos actualizados desde el local.',
+      };
+      remoteUpdateNoticeNotifier.value = label;
+    }
+  }
+
+  Future<SyncRunResult> syncWithCloud({bool fromRealtime = false}) async {
     if (!isCloudConnected) {
       return const SyncRunResult(errorMessage: 'Modo local activo.');
     }
-    if (_isSyncingCloud) {
+    if (_isSyncingCloud || _isUpdatingQr) {
       return const SyncRunResult();
     }
     _isSyncingCloud = true;
     _lastSyncError = null;
-    notifyListeners();
+    if (!fromRealtime) {
+      notifyListeners();
+    }
 
     try {
+      if (!fromRealtime && _pendingSyncCount > 0) {
+        _realtimeService?.suppressLocalEcho();
+      }
       final result = await _syncService.syncNow();
       _lastSyncError = result.errorMessage;
       await _reloadAll();
+      if (_cloudSession != null && _realtimeService?.isConnected == true) {
+        unawaited(_realtimeService?.connect(_cloudSession!));
+      }
       return result;
     } finally {
       _isSyncingCloud = false;
@@ -1803,6 +1880,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOutCloud() async {
+    await _realtimeService?.disconnect();
     final url = _cloudSession?.supabaseUrl ?? SupabaseCloudClient.defaultUrl;
     final key =
         _cloudSession?.supabaseAnonKey ?? SupabaseCloudClient.defaultAnonKey;
