@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/app_settings.dart';
 import '../models/cloud_sync.dart';
+import '../models/tank.dart';
 
 class CloudApiException implements Exception {
   const CloudApiException(this.message, {this.statusCode});
@@ -436,6 +437,7 @@ class SupabaseCloudClient {
     required AppSettings settings,
     bool? allowOperatorDeleteDebt,
     String? qrObjectPath,
+    bool clearQrObjectPath = false,
   }) async {
     if (!session.isAdmin) return;
     final body = <String, dynamic>{
@@ -445,6 +447,8 @@ class SupabaseCloudClient {
       'jug_only_20l_bs': settings.jugOnly20LBs,
       'exchange_rate_bs': settings.exchangeRateBs,
       'is_manual_rate_override': settings.isManualRateOverride,
+      if (settings.rateUpdatedAt != null)
+        'rate_updated_at': settings.rateUpdatedAt!.toUtc().toIso8601String(),
       'rounding_enabled': settings.roundingEnabled,
       'rounding_multiple': settings.roundingMultiple,
       'debt_rate_policy': settings.debtRatePolicy.code,
@@ -456,7 +460,10 @@ class SupabaseCloudClient {
       'pago_movil_doc_type': settings.pagoMovilDocType,
       'pago_movil_id_number': settings.pagoMovilIdNumber,
       'allow_operator_delete_debt': ?allowOperatorDeleteDebt,
-      'pago_movil_qr_object_path': ?qrObjectPath,
+      if (clearQrObjectPath)
+        'pago_movil_qr_object_path': null
+      else
+        'pago_movil_qr_object_path': ?qrObjectPath,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
 
@@ -474,6 +481,37 @@ class SupabaseCloudClient {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw CloudApiException(
         _extractError(resp, 'No se pudo actualizar la configuración del local'),
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
+  /// Actualiza capacidad útil y umbral de alerta de un tanque en la nube (solo ADMIN).
+  Future<void> updateTankConfig({
+    required CloudSession session,
+    required TankEntity tank,
+  }) async {
+    if (!session.isAdmin || !session.hasActiveStore) return;
+    final resp = await _client
+        .patch(
+          Uri.parse(
+            '${session.supabaseUrl}/rest/v1/tanks?store_id=eq.${session.storeId}&id=eq.${tank.id.code}',
+          ),
+          headers: _headers(
+            session.supabaseAnonKey,
+            accessToken: session.accessToken,
+          ),
+          body: jsonEncode({
+            'usable_capacity_liters': tank.usableCapacityLiters,
+            'low_alert_percent': tank.lowAlertPercent,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw CloudApiException(
+        _extractError(resp, 'No se pudo actualizar la configuración del tanque'),
         statusCode: resp.statusCode,
       );
     }
