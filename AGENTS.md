@@ -13,7 +13,7 @@ sincronización en la nube (Fase 2).
   - `app/` (`app.dart`, `app_state.dart`, `app_theme.dart`): tema claro/oscuro, tokens `H2oColors`, raíz y estado central.
   - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank.dart`, `tank_levels.dart`, `venezuelan_banks.dart`, `cloud_sync.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`.
-  - `services/`: `pricing_service.dart`, `tank_inventory_service.dart`, `water_circle_detector.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`, `floating_bubble_service.dart`, `app_update_service.dart`, `supabase_cloud_client.dart`, `sync_service.dart`.
+  - `services/`: `pricing_service.dart`, `tank_inventory_service.dart`, `water_circle_detector.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`, `floating_bubble_service.dart`, `app_update_service.dart`, `supabase_cloud_client.dart`, `supabase_realtime_service.dart`, `sync_service.dart`.
   - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`, `h2o_logo_icon.dart`, `app_update_dialog.dart`.
   - `screens/`: `home_shell.dart`, `dashboard_screen.dart`, `tank_photo_measure_screen.dart`, `pos_screen.dart`, `pending_screen.dart`, `reports_screen.dart`, `settings_screen.dart`, `cloud_sync_screen.dart`.
 - Procesamiento 100% local en dispositivo para QR (`google_mlkit_barcode_scanning` + `image`),
@@ -61,7 +61,9 @@ sincronización en la nube (Fase 2).
 - **WhatsApp de deuda individual:** Antes de abrir WhatsApp, mostrar siempre el diálogo
   *"¿Deseas anexar los datos de Pago Móvil al mensaje?"*.
 - **Fechas de reportes:** Calcular cierres diarios y semanales siempre con fecha local del
-  dispositivo (`DateTime(now.year, now.month, now.day)`), nunca recortando cadenas UTC.
+  dispositivo (`DateTime(now.year, now.month, now.day)`), nunca recortando cadenas UTC; al
+  sincronizar desde la nube, reconstruir `createdAt` desde `client_created_at` (reservando
+  `server_received_at` para auditoría y cursor incremental).
 - **Offline-first:** La consulta a la API BCV (`ve.dolarapi.com`) nunca debe bloquear el inicio
   ni las ventas; ante fallo o modo manual (`isManualRateOverride`), operar con la tasa local.
 - **Inventario híbrido de doble tanque:** `raw_water` (Tanque 1) y `filtered_water` (Tanque 2)

@@ -28,11 +28,15 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 1; // Inicia directo en Mostrador (POS) para agilidad.
+  DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.appState.remoteUpdateNoticeNotifier.addListener(
+      _onRemoteUpdateNotice,
+    );
     FloatingBubbleService.setOpenPosHandler(() {
       if (!mounted) return;
       // Cierra cualquier pantalla encima (ej. Configuración) y lleva directo a Mostrador.
@@ -40,6 +44,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       setState(() => _selectedIndex = 1);
     });
     _checkUpdatesSilently();
+  }
+
+  void _onRemoteUpdateNotice() {
+    final msg = widget.appState.remoteUpdateNoticeNotifier.value;
+    if (msg == null || !mounted) return;
+    widget.appState.remoteUpdateNoticeNotifier.value = null;
+    // No interrumpir si el usuario tiene un modal/pantalla encima (ej. cobrando una venta).
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 2400),
+      ),
+    );
   }
 
   Future<void> _checkUpdatesSilently() async {
@@ -63,6 +82,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.appState.remoteUpdateNoticeNotifier.removeListener(
+      _onRemoteUpdateNotice,
+    );
     WidgetsBinding.instance.removeObserver(this);
     FloatingBubbleService.hideBubble();
     super.dispose();
@@ -74,9 +96,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       FloatingBubbleService.hideBubble();
       widget.appState.checkDailyExchangeRateIfNeeded();
       if (widget.appState.isCloudConnected) {
-        widget.appState.syncWithCloud();
+        widget.appState.connectRealtimeIfNeeded();
+        final pausedAt = _pausedAt;
+        // Solo forzamos pull de respaldo si estuvo fuera ≥ 5 minutos
+        // (cambios breves como Galería o WhatsApp no disparan recargas innecesarias).
+        if (pausedAt != null &&
+            DateTime.now().difference(pausedAt) >= const Duration(minutes: 5)) {
+          widget.appState.syncWithCloud();
+        }
       }
+      _pausedAt = null;
     } else if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+      widget.appState.pauseRealtime();
       if (widget.appState.settings.floatingBubbleEnabled) {
         FloatingBubbleService.showBubble();
       }
