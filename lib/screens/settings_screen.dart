@@ -14,6 +14,7 @@ import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
+import 'cloud_sync_screen.dart';
 
 /// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
 /// con soporte completo para modo claro y oscuro.
@@ -258,6 +259,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveAll() async {
+    if (!widget.appState.isStoreAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Solo el administrador del local puede modificar precios, tasa manual o Pago Móvil.',
+          ),
+        ),
+      );
+      return;
+    }
     final form = _formKey.currentState;
     if (form == null || !form.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -402,6 +413,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = H2oColors.of(context);
+    final isAdmin = widget.appState.isStoreAdmin;
+    final cloudSession = widget.appState.cloudSession;
+    final pendingSync = widget.appState.pendingSyncCount;
     final qrPath = widget.appState.settings.pagoMovilQrPath;
     final hasQr =
         qrPath != null && qrPath.isNotEmpty && File(qrPath).existsSync();
@@ -420,6 +434,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
+            if (!isAdmin) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: tokens.warningBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: tokens.warningBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 18,
+                      color: tokens.warningBorder,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Modo Operador: puedes cambiar tema y burbuja flotante, pero precios, redondeo, tasa manual y Pago Móvil son solo lectura.',
+                        style: TextStyle(fontSize: 12, color: tokens.ink),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             // 0. Apariencia y Acceso Rápido (Sistema / Claro / Oscuro + Burbuja flotante)
             _SettingsCard(
               icon: Icons.palette_outlined,
@@ -925,7 +966,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: _isProcessingQr ? null : _pickAndCropQr,
+                          onPressed: (!isAdmin || _isProcessingQr)
+                              ? null
+                              : _pickAndCropQr,
                           icon: _isProcessingQr
                               ? const SizedBox(
                                   width: 16,
@@ -946,10 +989,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(width: 8),
                         IconButton.outlined(
                           tooltip: 'Eliminar QR',
-                          onPressed: () async {
-                            await widget.appState.removePagoMovilQr();
-                            setState(() {});
-                          },
+                          onPressed: !isAdmin
+                              ? null
+                              : () async {
+                                  await widget.appState.removePagoMovilQr();
+                                  setState(() {});
+                                },
                           icon: Icon(
                             Icons.delete_outline_rounded,
                             color: tokens.danger,
@@ -980,7 +1025,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 14),
 
-            // 6. Aplicación y actualizaciones
+            // 6. Nube y multiusuario
+            _SettingsCard(
+              icon: Icons.cloud_sync_outlined,
+              title: 'Nube y multiusuario',
+              subtitle: cloudSession == null
+                  ? 'Modo local · vincula tu cuenta para sincronizar dispositivos'
+                  : cloudSession.hasActiveStore
+                  ? '${cloudSession.storeName} · ${cloudSession.role.label} · ${pendingSync > 0 ? '$pendingSync por subir' : 'Al día'}'
+                  : 'Sesión activa (@${cloudSession.username}) · falta vincular local',
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  key: const Key('btn_open_cloud_sync'),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            CloudSyncScreen(appState: widget.appState),
+                      ),
+                    );
+                  },
+                  icon: Icon(
+                    widget.appState.isCloudConnected
+                        ? Icons.cloud_done_outlined
+                        : Icons.cloud_upload_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    widget.appState.isCloudConnected
+                        ? 'Gestionar nube y equipo'
+                        : 'Conectar a la nube',
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 7. Aplicación y actualizaciones
             _SettingsCard(
               icon: Icons.system_update_rounded,
               title: 'Aplicación y actualizaciones',
@@ -1023,9 +1105,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               height: 48,
               child: FilledButton.icon(
                 key: const Key('btn_save_settings'),
-                onPressed: _saveAll,
-                icon: const Icon(Icons.check_rounded, size: 20),
-                label: const Text('Guardar cambios'),
+                onPressed: isAdmin ? _saveAll : null,
+                icon: Icon(
+                  isAdmin ? Icons.check_rounded : Icons.lock_outline_rounded,
+                  size: 20,
+                ),
+                label: Text(
+                  isAdmin
+                      ? 'Guardar cambios'
+                      : 'Solo lectura (requiere Admin)',
+                ),
               ),
             ),
           ),
