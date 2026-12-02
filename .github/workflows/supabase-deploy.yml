@@ -43,8 +43,8 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_STAGING_DB_PASSWORD }}
           PROJECT_REF: ${{ secrets.SUPABASE_STAGING_PROJECT_REF }}
         run: |
-          supabase link --project-ref "$PROJECT_REF"
-          supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+          supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          supabase db push --remote
           supabase functions deploy health --no-verify-jwt
           supabase functions deploy sync-push
 
@@ -82,8 +82,8 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_PROD_DB_PASSWORD }}
           PROJECT_REF: ${{ secrets.SUPABASE_PROD_PROJECT_REF }}
         run: |
-          supabase link --project-ref "$PROJECT_REF"
-          supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+          supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          supabase db push --remote
           supabase functions deploy health --no-verify-jwt
           supabase functions deploy sync-push
 
