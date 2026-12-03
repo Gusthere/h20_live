@@ -11,14 +11,16 @@ import 'package:h20_live/models/customer.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
 import 'package:h20_live/models/tank.dart';
+import 'package:h20_live/screens/home_shell.dart';
 import 'package:h20_live/screens/settings_screen.dart';
 import 'package:h20_live/services/exchange_rate_service.dart';
 import 'package:h20_live/services/media_service.dart';
 import 'package:h20_live/services/supabase_cloud_client.dart';
 import 'package:h20_live/services/supabase_realtime_service.dart';
 import 'package:h20_live/services/sync_service.dart';
+import 'package:h20_live/widgets/coach_mark_tour.dart';
+import 'package:h20_live/widgets/cylindrical_tank.dart';
 import 'package:h20_live/widgets/onboarding_tour_dialog.dart';
-import 'package:h20_live/widgets/screen_help_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1105,8 +1107,8 @@ void main() {
     });
   });
 
-  group('Sistema de Ayuda (Tour inicial y guía por pantalla)', () {
-    testWidgets('renderiza tour de bienvenida y hoja de ayuda sin overflow a 360px', (
+  group('Pulido UX v2.2.1 (Coach-Mark, Novedades, Tanque 2 y AppBar dinámico)', () {
+    testWidgets('renderiza tour inicial, novedades de versión y coach-mark paso a paso sin overflow a 360px', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(360, 760);
@@ -1114,23 +1116,47 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      final btnKey1 = GlobalKey();
+      final btnKey2 = GlobalKey();
+
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
           home: Builder(
             builder: (context) => Scaffold(
               body: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   ElevatedButton(
+                    key: btnKey1,
                     onPressed: () => showOnboardingTourDialog(context),
                     child: const Text('Abrir Tour'),
                   ),
                   ElevatedButton(
-                    onPressed: () => showScreenHelpSheet(
+                    key: btnKey2,
+                    onPressed: () => showWhatsNewDialog(context),
+                    child: const Text('Abrir Novedades'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => showCoachMarkTour(
                       context,
-                      screenId: HelpScreenId.cloudSync,
+                      sectionTitle: 'Prueba',
+                      steps: [
+                        CoachMarkStep(
+                          targetKey: btnKey1,
+                          icon: Icons.bolt_rounded,
+                          title: 'Botón Uno',
+                          description: 'Explicación clara del primer botón.',
+                        ),
+                        CoachMarkStep(
+                          targetKey: btnKey2,
+                          icon: Icons.auto_awesome_rounded,
+                          title: 'Botón Dos',
+                          description: 'Explicación clara del segundo botón.',
+                        ),
+                      ],
                     ),
-                    child: const Text('Abrir Ayuda'),
+                    child: const Text('Abrir CoachMark'),
                   ),
                 ],
               ),
@@ -1139,6 +1165,7 @@ void main() {
         ),
       );
 
+      // 1. Tour de bienvenida (instalación nueva)
       await tester.tap(find.text('Abrir Tour'));
       await tester.pumpAndSettle();
       expect(find.text('Vende en menos de 5 segundos'), findsOneWidget);
@@ -1148,10 +1175,141 @@ void main() {
       await tester.tap(find.text('Saltar'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Abrir Ayuda'));
+      // 2. Diálogo de novedades (actualización)
+      await tester.tap(find.text('Abrir Novedades'));
       await tester.pumpAndSettle();
-      expect(find.text('Ayuda · Nube y Multiusuario'), findsOneWidget);
-      expect(find.textContaining('Superadministrador'), findsWidgets);
+      expect(
+        find.text('Novedades en ${H2oHelpContent.currentGuideVersion}'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('btn_whats_new_accept')));
+      await tester.pumpAndSettle();
+
+      // 3. Coach-mark spotlight botón por botón
+      await tester.tap(find.text('Abrir CoachMark'));
+      await tester.pumpAndSettle();
+      expect(find.text('Botón Uno'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_coachmark_next')));
+      await tester.pumpAndSettle();
+      expect(find.text('Botón Dos'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_coachmark_back')));
+      await tester.pumpAndSettle();
+      expect(find.text('Botón Uno'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_coachmark_skip')));
+      await tester.pumpAndSettle();
+      expect(find.text('Botón Uno'), findsNothing);
+    });
+
+    testWidgets('Tanque 2 muestra ≈ N dentro del cilindro y lo oculta cuando es < 1 recarga', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: const Scaffold(
+            body: Center(
+              child: CylindricalTankWidget(
+                title: 'Tanque 2',
+                subtitle: 'Agua Filtrada',
+                percent: 75,
+                litersLabel: '750 L',
+                estimatedRefills20L: 36,
+                baseWaterColor: Colors.blue,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('badge_filtered_refills_estimate')), findsOneWidget);
+      expect(find.text('≈ 36'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: const Scaffold(
+            body: Center(
+              child: CylindricalTankWidget(
+                title: 'Tanque 2',
+                subtitle: 'Agua Filtrada',
+                percent: 1,
+                litersLabel: '10 L',
+                estimatedRefills20L: 0,
+                baseWaterColor: Colors.blue,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('badge_filtered_refills_estimate')), findsNothing);
+    });
+
+    testWidgets('AppBar oculta nube cuando está sincronizado, muestra roja sin conexión y verde breve al reconectar', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var failNetwork = false;
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.admin));
+
+      final mockHttp = MockClient((request) async {
+        if (failNetwork) {
+          return http.Response('Offline', 503);
+        }
+        if (request.url.path == '/rest/v1/rpc/sync_pull_changes') {
+          return http.Response(
+            jsonEncode({'server_time': DateTime.now().toUtc().toIso8601String()}),
+            200,
+          );
+        }
+        if (request.url.path == '/functions/v1/sync-push') {
+          return http.Response(jsonEncode({'applied_count': 1}), 200);
+        }
+        return http.Response(jsonEncode([]), 200);
+      });
+
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: HomeShell(appState: state),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Sincronizado: nube oculta afuera y menú ⋮ visible
+      expect(find.byKey(const Key('btn_appbar_menu')), findsOneWidget);
+      expect(find.byKey(const Key('btn_cloud_alert_offline')), findsNothing);
+      expect(find.byKey(const Key('btn_cloud_alert_reconnected')), findsNothing);
+
+      // Sin conexión: falla sync y aparece la nube roja afuera
+      failNetwork = true;
+      await state.syncWithCloud();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('btn_cloud_alert_offline')), findsOneWidget);
+
+      // Vuelve la conexión: pasa a verde brevemente y luego vuelve a ocultarse
+      failNetwork = false;
+      await state.syncWithCloud();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('btn_cloud_alert_reconnected')), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('btn_cloud_alert_reconnected')), findsNothing);
+      expect(find.byKey(const Key('btn_cloud_alert_offline')), findsNothing);
     });
   });
 }
