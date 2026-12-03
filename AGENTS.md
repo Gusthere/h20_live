@@ -14,7 +14,7 @@ sincronización en la nube (Fase 2).
   - `models/`: `product.dart`, `app_settings.dart`, `customer.dart`, `order.dart`, `tank.dart`, `tank_levels.dart`, `venezuelan_banks.dart`, `cloud_sync.dart`.
   - `data/`: `app_repository.dart`, `sqlite_repository.dart`, `in_memory_repository.dart`, `help_content.dart`.
   - `services/`: `pricing_service.dart`, `tank_inventory_service.dart`, `water_circle_detector.dart`, `exchange_rate_service.dart`, `media_service.dart`, `whatsapp_service.dart`, `floating_bubble_service.dart`, `app_update_service.dart`, `supabase_cloud_client.dart`, `supabase_realtime_service.dart`, `sync_service.dart`.
-  - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`, `h2o_logo_icon.dart`, `app_update_dialog.dart`, `onboarding_tour_dialog.dart`, `screen_help_sheet.dart`.
+  - `widgets/`: `cylindrical_tank.dart`, `pago_movil_modal.dart`, `customer_autocomplete.dart`, `report_charts.dart`, `h2o_logo_icon.dart`, `app_update_dialog.dart`, `onboarding_tour_dialog.dart`, `coach_mark_tour.dart`.
   - `screens/`: `home_shell.dart`, `dashboard_screen.dart`, `tank_photo_measure_screen.dart`, `pos_screen.dart`, `pending_screen.dart`, `reports_screen.dart`, `settings_screen.dart`, `cloud_sync_screen.dart`.
 - Procesamiento 100% local en dispositivo para QR (`google_mlkit_barcode_scanning` + `image`),
   medición proyectiva de tanques (`camera` + `sensors_plus` + `WaterCircleDetector`)
@@ -32,7 +32,7 @@ sincronización en la nube (Fase 2).
   viven en `PricingService`, desacopladas de la UI y cubiertas por pruebas unitarias.
 
 ## Datos
-- Base de datos SQLite local `h2o_live.db` (v8) con tablas: `settings`, `tanks`, `tank_logs`, `tank_levels`,
+- Base de datos SQLite local `h2o_live.db` (v9) con tablas: `settings`, `tanks`, `tank_logs`, `tank_levels`,
   `customers`, `orders`, `order_items`, `order_payments`, `cloud_session` y `sync_outbox`.
 - Todas las entidades transaccionales usan **UUID v4** como clave primaria y marcas de tiempo
   `created_at` / `updated_at` para compatibilidad directa con sincronización en la nube (Fase 2).
@@ -82,7 +82,8 @@ sincronización en la nube (Fase 2).
   expulsado remotamente, un `operator` borra obligatoriamente todos los datos comerciales locales y fotos
   del dispositivo (conservando solo tema, burbuja y guía vista).
 - **Ayuda actualizada en cada release:** Antes de publicar cualquier versión `vX.Y.Z`, revisar y
-  actualizar `lib/data/help_content.dart` (tour de bienvenida y guías por pantalla).
+  actualizar `lib/data/help_content.dart` (`onboardingSteps` para instalación nueva, `releaseHighlights`
+  para novedades en actualizaciones) y los pasos interactivos `CoachMarkStep` por pantalla.
 
 ## Forma de trabajar
 - Haz solo lo que se pide: no añadas funcionalidades fuera del alcance acordado.

@@ -13,7 +13,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 8;
+  static const _dbVersion = 9;
 
   Database? _db;
 
@@ -53,6 +53,7 @@ class SqliteAppRepository implements AppRepository {
             filtration_yield_percent INTEGER NOT NULL DEFAULT 50,
             floating_bubble_enabled INTEGER NOT NULL DEFAULT 0,
             has_seen_onboarding INTEGER NOT NULL DEFAULT 0,
+            last_seen_guide_version TEXT,
             pago_movil_bank_code TEXT NOT NULL,
             pago_movil_phone TEXT NOT NULL,
             pago_movil_doc_type TEXT NOT NULL,
@@ -388,6 +389,11 @@ class SqliteAppRepository implements AppRepository {
           );
           await db.execute(
             'ALTER TABLE settings ADD COLUMN has_seen_onboarding INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldVersion < 9) {
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN last_seen_guide_version TEXT',
           );
         }
       },
@@ -881,6 +887,9 @@ class SqliteAppRepository implements AppRepository {
       hasSeenOnboarding: keepDevicePreferences
           ? currentSettings.hasSeenOnboarding
           : false,
+      lastSeenGuideVersion: keepDevicePreferences
+          ? currentSettings.lastSeenGuideVersion
+          : null,
       updatedAt: now,
     );
 

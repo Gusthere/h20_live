@@ -4,11 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
-import '../data/help_content.dart';
 import '../models/cloud_sync.dart';
 import '../services/supabase_cloud_client.dart';
 import '../services/whatsapp_service.dart';
-import '../widgets/screen_help_sheet.dart';
+import '../widgets/coach_mark_tour.dart';
 
 /// Pantalla de gestión de Fase 2:
 /// - Conexión a Supabase (URL + Anon Key),
@@ -34,6 +33,12 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
   final _passwordCtrl = TextEditingController();
   final _storeNameCtrl = TextEditingController(text: 'H2O Live');
   final _inviteCodeCtrl = TextEditingController();
+  final GlobalKey _authCardGuideKey = GlobalKey();
+  final GlobalKey _storeOnboardingGuideKey = GlobalKey();
+  final GlobalKey _syncStatusCardGuideKey = GlobalKey();
+  final GlobalKey _teamCardGuideKey = GlobalKey();
+  final GlobalKey _superAdminCardGuideKey = GlobalKey();
+  final GlobalKey _signOutGuideKey = GlobalKey();
 
   bool _isSignUpMode = false;
   bool _isBusy = false;
@@ -146,6 +151,58 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
     });
   }
 
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Nube',
+      steps: [
+        CoachMarkStep(
+          targetKey: _authCardGuideKey,
+          icon: Icons.login_rounded,
+          title: 'Acceso con correo o @usuario',
+          description:
+              'Inicia sesión o crea tu cuenta. Luego podrás crear un local nuevo (como Superadministrador) o unirte a uno existente con un código de 6 caracteres.',
+        ),
+        CoachMarkStep(
+          targetKey: _storeOnboardingGuideKey,
+          icon: Icons.store_mall_directory_outlined,
+          title: 'Crear o unirte a un local',
+          description:
+              'Si eres el dueño, crea tu local y serás Superadministrador. Si te invitaron, ingresa el código de 6 caracteres debajo.',
+        ),
+        CoachMarkStep(
+          targetKey: _syncStatusCardGuideKey,
+          icon: Icons.bolt_rounded,
+          title: 'Estado en tiempo real y sincronización',
+          description:
+              'Los cambios de otros teléfonos llegan solos por tiempo real. Si trabajas sin internet, todo queda en cola y sube al reconectar.',
+        ),
+        CoachMarkStep(
+          targetKey: _teamCardGuideKey,
+          icon: Icons.groups_outlined,
+          title: 'Equipo y jerarquía de roles',
+          description:
+              'Superadmin controla roles (Admin ↔ Operador) y puede expulsar a cualquiera. Admin puede invitar y expulsar Operadores.',
+        ),
+        CoachMarkStep(
+          targetKey: _superAdminCardGuideKey,
+          icon: Icons.verified_user_outlined,
+          title: 'Traspaso seguro de Superadmin (15 min)',
+          description:
+              'Solo puedes ceder el puesto a un Administrador activo validando contraseña + @usuario; el receptor tiene 15 minutos para aceptar con su clave.',
+        ),
+        CoachMarkStep(
+          targetKey: _signOutGuideKey,
+          icon: Icons.logout_rounded,
+          title: 'Cierre de sesión seguro',
+          description:
+              'Para Operadores borra obligatoriamente todos los datos comerciales y fotos del teléfono. Para Admin/Superadmin pregunta si conservar copia o limpiar.',
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = H2oColors.of(context);
@@ -162,12 +219,9 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
             actions: [
               IconButton(
                 key: const Key('btn_cloud_sync_help'),
-                tooltip: 'Ayuda de Nube y Multiusuario',
+                tooltip: 'Guía interactiva de Nube y Multiusuario',
                 icon: const Icon(Icons.help_outline_rounded),
-                onPressed: () => showScreenHelpSheet(
-                  context,
-                  screenId: HelpScreenId.cloudSync,
-                ),
+                onPressed: _launchGuide,
               ),
             ],
             bottom: PreferredSize(
@@ -260,6 +314,7 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
           const SizedBox(height: 14),
         ],
         Card(
+          key: _authCardGuideKey,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -367,6 +422,7 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
+          key: _storeOnboardingGuideKey,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -525,6 +581,7 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
       children: [
         // Tarjeta de estado del local y sincronización
         Card(
+          key: _syncStatusCardGuideKey,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -860,6 +917,7 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
         if (members.isNotEmpty) ...[
           const SizedBox(height: 14),
           Card(
+            key: _teamCardGuideKey,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -886,6 +944,7 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
         if (session.isSuperAdmin) ...[
           const SizedBox(height: 14),
           Card(
+            key: _superAdminCardGuideKey,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -932,17 +991,20 @@ class _CloudSyncScreenState extends State<CloudSyncScreen> {
         ],
 
         const SizedBox(height: 18),
-        OutlinedButton.icon(
-          key: const Key('btn_cloud_sign_out'),
-          onPressed: _isBusy
-              ? null
-              : () => _confirmSignOut(context, session),
-          style: OutlinedButton.styleFrom(foregroundColor: tokens.danger),
-          icon: const Icon(Icons.logout_rounded),
-          label: Text(
-            session.role == CloudRole.operator
-                ? 'Cerrar sesión (limpia datos locales)'
-                : 'Cerrar sesión de nube',
+        Container(
+          key: _signOutGuideKey,
+          child: OutlinedButton.icon(
+            key: const Key('btn_cloud_sign_out'),
+            onPressed: _isBusy
+                ? null
+                : () => _confirmSignOut(context, session),
+            style: OutlinedButton.styleFrom(foregroundColor: tokens.danger),
+            icon: const Icon(Icons.logout_rounded),
+            label: Text(
+              session.role == CloudRole.operator
+                  ? 'Cerrar sesión (limpia datos locales)'
+                  : 'Cerrar sesión de nube',
+            ),
           ),
         ),
       ],

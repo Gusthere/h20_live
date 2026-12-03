@@ -1,17 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
-import '../data/help_content.dart';
 import '../services/app_update_service.dart';
 import '../services/floating_bubble_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/h2o_logo_icon.dart';
 import '../widgets/onboarding_tour_dialog.dart';
-import '../widgets/screen_help_sheet.dart';
 import 'cloud_sync_screen.dart';
 import 'dashboard_screen.dart';
 import 'pending_screen.dart';
@@ -32,12 +32,19 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 1; // Inicia directo en Mostrador (POS) para agilidad.
   DateTime? _pausedAt;
-  bool _onboardingPrompted = false;
+  bool _startupModalPrompted = false;
+  final ScreenGuideController _guideController = ScreenGuideController();
+  final GlobalKey _rateChipKey = GlobalKey();
+  bool _wasCloudOffline = false;
+  bool _showCloudReconnected = false;
+  Timer? _reconnectedHideTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _wasCloudOffline = widget.appState.isCloudOfflineOrPending;
+    widget.appState.addListener(_onAppStateChanged);
     widget.appState.remoteUpdateNoticeNotifier.addListener(
       _onRemoteUpdateNotice,
     );
@@ -50,19 +57,74 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _checkUpdatesSilently();
   }
 
+  void _onAppStateChanged() {
+    if (!mounted || widget.appState.isLoading) return;
+    final connected = widget.appState.isCloudConnected;
+    final offlineOrPending = widget.appState.isCloudOfflineOrPending;
+
+    if (!connected) {
+      _reconnectedHideTimer?.cancel();
+      if (_wasCloudOffline || _showCloudReconnected) {
+        setState(() {
+          _wasCloudOffline = false;
+          _showCloudReconnected = false;
+        });
+      }
+      return;
+    }
+
+    if (offlineOrPending) {
+      _reconnectedHideTimer?.cancel();
+      final newlyOffline = !_wasCloudOffline;
+      if (newlyOffline || _showCloudReconnected) {
+        setState(() {
+          _wasCloudOffline = true;
+          _showCloudReconnected = false;
+        });
+      }
+      if (newlyOffline && ModalRoute.of(context)?.isCurrent == true) {
+        _showDiscreteNotice(
+          'Sin conexión a la nube · Los cambios se guardan en este teléfono.',
+        );
+      }
+    } else if (_wasCloudOffline) {
+      // Pasó de desconectado/pendiente a conectado y sincronizado: mostrar verde breve y ocultar.
+      _reconnectedHideTimer?.cancel();
+      setState(() {
+        _wasCloudOffline = false;
+        _showCloudReconnected = true;
+      });
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        _showDiscreteNotice('Conexión restablecida · Datos sincronizados.');
+      }
+      _reconnectedHideTimer = Timer(const Duration(milliseconds: 3500), () {
+        if (mounted) {
+          setState(() => _showCloudReconnected = false);
+        }
+      });
+    }
+  }
+
+  void _showDiscreteNotice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 2600),
+        ),
+      );
+  }
+
   void _onRemoteUpdateNotice() {
     final msg = widget.appState.remoteUpdateNoticeNotifier.value;
     if (msg == null || !mounted) return;
     widget.appState.remoteUpdateNoticeNotifier.value = null;
     // No interrumpir si el usuario tiene un modal/pantalla encima (ej. cobrando una venta).
     if (ModalRoute.of(context)?.isCurrent != true) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(milliseconds: 2400),
-      ),
-    );
+    _showDiscreteNotice(msg);
   }
 
   Future<void> _checkUpdatesSilently() async {
@@ -86,6 +148,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _reconnectedHideTimer?.cancel();
+    widget.appState.removeListener(_onAppStateChanged);
     widget.appState.remoteUpdateNoticeNotifier.removeListener(
       _onRemoteUpdateNotice,
     );
@@ -208,41 +272,67 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           0 => DashboardScreen(
             appState: widget.appState,
             onGoToPos: () => setState(() => _selectedIndex = 1),
+            guideController: _guideController,
           ),
-          1 => PosScreen(appState: widget.appState),
-          2 => PendingScreen(appState: widget.appState),
-          _ => ReportsScreen(appState: widget.appState),
+          1 => PosScreen(
+            appState: widget.appState,
+            guideController: _guideController,
+            rateChipKey: _rateChipKey,
+          ),
+          2 => PendingScreen(
+            appState: widget.appState,
+            guideController: _guideController,
+          ),
+          _ => ReportsScreen(
+            appState: widget.appState,
+            guideController: _guideController,
+          ),
         };
 
         final titles = ['Inicio', 'Mostrador', 'Pendientes', 'Reportes'];
-        final activeHelpScreen = switch (_selectedIndex) {
-          0 => HelpScreenId.dashboard,
-          1 => HelpScreenId.pos,
-          2 => HelpScreenId.pending,
-          _ => HelpScreenId.reports,
-        };
         final tokens = H2oColors.of(context);
 
-        if (!_onboardingPrompted && widget.appState.shouldAutoShowOnboarding) {
-          _onboardingPrompted = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) async {
-            if (!mounted) return;
-            await showOnboardingTourDialog(context);
-            await widget.appState.markOnboardingSeen();
-          });
+        if (!_startupModalPrompted) {
+          if (widget.appState.shouldAutoShowOnboarding) {
+            _startupModalPrompted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) async {
+              if (!mounted) return;
+              await showOnboardingTourDialog(context);
+              await widget.appState.markOnboardingSeen();
+            });
+          } else if (widget.appState.shouldAutoShowWhatsNew) {
+            _startupModalPrompted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) async {
+              if (!mounted) return;
+              await showWhatsNewDialog(context);
+              await widget.appState.markWhatsNewSeen();
+            });
+          }
         }
+
+        final isOfflineCloud = widget.appState.isCloudOfflineOrPending;
+        final pendingSync = widget.appState.pendingSyncCount;
+        final isConnected = widget.appState.isCloudConnected;
+        final cloudSubtitle = !isConnected
+            ? 'Modo local'
+            : isOfflineCloud
+            ? (pendingSync > 0
+                  ? '$pendingSync pendiente${pendingSync == 1 ? '' : 's'} · Sin conexión'
+                  : 'Sin conexión a la nube')
+            : 'Sincronizado · ${widget.appState.cloudSession?.storeName ?? 'Local'}';
 
         return Scaffold(
           appBar: AppBar(
-            titleSpacing: 12,
+            titleSpacing: 14,
             title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 H2oLogoIcon(size: 22, color: tokens.primary),
-                const SizedBox(width: 7),
+                const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     titles[_selectedIndex],
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -257,6 +347,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.only(right: 2),
                 child: ActionChip(
+                  key: _rateChipKey,
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   labelPadding: const EdgeInsets.only(right: 4),
@@ -282,37 +373,110 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     '${NumberFormatting.formatInput(settings.exchangeRateBs, fixedDecimals: true)} Bs.',
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: tokens.ink,
                     ),
                   ),
                   onPressed: _showQuickRateDialog,
                 ),
               ),
-              // Indicador sutil de sincronización en la nube
-              _CloudStatusButton(appState: widget.appState),
-              IconButton(
-                key: const Key('btn_screen_help'),
-                tooltip: 'Ayuda de esta pantalla',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.help_outline_rounded, size: 21),
-                onPressed: () => showScreenHelpSheet(
-                  context,
-                  screenId: activeHelpScreen,
-                ),
+              // Nube dinámica: solo aparece en rojo si falta conexión/pendientes
+              // y pasa brevemente a verde al reconectar antes de volver a ocultarse.
+              _DynamicCloudAlertButton(
+                appState: widget.appState,
+                showOfflineRed: isOfflineCloud,
+                showReconnectedGreen: _showCloudReconnected,
               ),
-              IconButton(
-                tooltip: 'Configuración',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.settings_outlined, size: 21),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          SettingsScreen(appState: widget.appState),
-                    ),
-                  );
+              // Menú agrupado (Guía interactiva, Nube y Configuración) para dejar
+              // el nombre de la pantalla siempre legible al 100%.
+              PopupMenuButton<String>(
+                key: const Key('btn_appbar_menu'),
+                tooltip: 'Menú',
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (value) {
+                  if (value == 'guide') {
+                    _guideController.start();
+                  } else if (value == 'cloud') {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            CloudSyncScreen(appState: widget.appState),
+                      ),
+                    );
+                  } else if (value == 'settings') {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            SettingsScreen(appState: widget.appState),
+                      ),
+                    );
+                  }
                 },
+                itemBuilder: (ctx) => [
+                  PopupMenuItem<String>(
+                    key: const Key('menu_item_guide'),
+                    value: 'guide',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: Icon(
+                        Icons.help_outline_rounded,
+                        color: tokens.primary,
+                      ),
+                      title: const Text(
+                        'Guía interactiva',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('Recorrido botón por botón'),
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    key: const Key('menu_item_cloud'),
+                    value: 'cloud',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: Icon(
+                        !isConnected
+                            ? Icons.cloud_off_outlined
+                            : isOfflineCloud
+                            ? Icons.cloud_off_rounded
+                            : Icons.cloud_done_outlined,
+                        color: !isConnected
+                            ? tokens.muted
+                            : isOfflineCloud
+                            ? tokens.danger
+                            : tokens.success,
+                      ),
+                      title: const Text(
+                        'Nube y Multiusuario',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        cloudSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    key: const Key('menu_item_settings'),
+                    value: 'settings',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: Icon(
+                        Icons.settings_outlined,
+                        color: tokens.ink,
+                      ),
+                      title: const Text(
+                        'Configuración',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('Precios, tanques y Pago Móvil'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -358,57 +522,75 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 }
 
-class _CloudStatusButton extends StatelessWidget {
-  const _CloudStatusButton({required this.appState});
+class _DynamicCloudAlertButton extends StatelessWidget {
+  const _DynamicCloudAlertButton({
+    required this.appState,
+    required this.showOfflineRed,
+    required this.showReconnectedGreen,
+  });
 
   final AppState appState;
+  final bool showOfflineRed;
+  final bool showReconnectedGreen;
 
   @override
   Widget build(BuildContext context) {
     final tokens = H2oColors.of(context);
-    final session = appState.cloudSession;
+    final visible = showOfflineRed || showReconnectedGreen;
     final pending = appState.pendingSyncCount;
 
-    final String tooltip;
-    final Widget icon;
-
-    if (appState.isSyncingCloud) {
-      tooltip = 'Sincronizando con la nube...';
-      icon = const SizedBox(
-        width: 18,
-        height: 18,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    } else if (!appState.isCloudConnected) {
-      tooltip = 'Nube y multiusuario (modo local)';
-      icon = Icon(Icons.cloud_off_outlined, size: 21, color: tokens.muted);
-    } else if (pending > 0) {
-      tooltip = 'Pendientes por sincronizar ($pending)';
-      icon = Badge(
-        label: Text('$pending'),
-        child: Icon(
-          Icons.cloud_upload_outlined,
-          size: 21,
-          color: tokens.warningBorder,
-        ),
-      );
-    } else {
-      tooltip = 'Sincronizado · ${session?.storeName ?? 'Nube'}';
-      icon = Icon(Icons.cloud_done_outlined, size: 21, color: tokens.success);
-    }
-
-    return IconButton(
-      key: const Key('btn_cloud_sync'),
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      icon: icon,
-      onPressed: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => CloudSyncScreen(appState: appState),
-          ),
-        );
-      },
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: visible
+          ? IconButton(
+              key: Key(
+                showOfflineRed
+                    ? 'btn_cloud_alert_offline'
+                    : 'btn_cloud_alert_reconnected',
+              ),
+              tooltip: showOfflineRed
+                  ? (pending > 0
+                        ? 'Sin conexión ($pending pendientes por subir)'
+                        : 'Sin conexión a la nube')
+                  : 'Conexión restablecida · Sincronizado',
+              visualDensity: VisualDensity.compact,
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: showOfflineRed
+                    ? (pending > 0
+                          ? Badge(
+                              key: const ValueKey('cloud_red_badge'),
+                              backgroundColor: tokens.danger,
+                              label: Text('$pending'),
+                              child: Icon(
+                                Icons.cloud_off_rounded,
+                                size: 21,
+                                color: tokens.danger,
+                              ),
+                            )
+                          : Icon(
+                              Icons.cloud_off_rounded,
+                              key: const ValueKey('cloud_red'),
+                              size: 21,
+                              color: tokens.danger,
+                            ))
+                    : Icon(
+                        Icons.cloud_done_rounded,
+                        key: const ValueKey('cloud_green'),
+                        size: 21,
+                        color: tokens.success,
+                      ),
+              ),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => CloudSyncScreen(appState: appState),
+                  ),
+                );
+              },
+            )
+          : const SizedBox.shrink(),
     );
   }
 }

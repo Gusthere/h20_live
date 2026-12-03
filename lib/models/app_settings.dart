@@ -76,6 +76,7 @@ class AppSettings {
     this.filtrationYieldPercent = 50,
     this.floatingBubbleEnabled = false,
     this.hasSeenOnboarding = false,
+    this.lastSeenGuideVersion,
     this.pagoMovilBankCode = '',
     this.pagoMovilPhone = '',
     this.pagoMovilDocType = '',
@@ -135,6 +136,9 @@ class AppSettings {
   /// Indica si el usuario ya vio (o saltó) la guía rápida de bienvenida en este dispositivo.
   final bool hasSeenOnboarding;
 
+  /// Última versión de novedades/guía vista en este dispositivo (ej. `v2.2.1`).
+  final String? lastSeenGuideVersion;
+
   /// Código SUDEBAN de 4 dígitos del banco para Pago Móvil (ej. `0134`).
   final String pagoMovilBankCode;
 
@@ -191,6 +195,7 @@ class AppSettings {
     int? filtrationYieldPercent,
     bool? floatingBubbleEnabled,
     bool? hasSeenOnboarding,
+    String? lastSeenGuideVersion,
     String? pagoMovilBankCode,
     String? pagoMovilPhone,
     String? pagoMovilDocType,
@@ -225,6 +230,7 @@ class AppSettings {
       floatingBubbleEnabled:
           floatingBubbleEnabled ?? this.floatingBubbleEnabled,
       hasSeenOnboarding: hasSeenOnboarding ?? this.hasSeenOnboarding,
+      lastSeenGuideVersion: lastSeenGuideVersion ?? this.lastSeenGuideVersion,
       pagoMovilBankCode: pagoMovilBankCode ?? this.pagoMovilBankCode,
       pagoMovilPhone: pagoMovilPhone ?? this.pagoMovilPhone,
       pagoMovilDocType: pagoMovilDocType ?? this.pagoMovilDocType,
@@ -255,6 +261,7 @@ class AppSettings {
     'filtration_yield_percent': filtrationYieldPercent,
     'floating_bubble_enabled': floatingBubbleEnabled ? 1 : 0,
     'has_seen_onboarding': hasSeenOnboarding ? 1 : 0,
+    'last_seen_guide_version': lastSeenGuideVersion,
     'pago_movil_bank_code': pagoMovilBankCode,
     'pago_movil_phone': pagoMovilPhone,
     'pago_movil_doc_type': pagoMovilDocType,
@@ -292,6 +299,7 @@ class AppSettings {
       floatingBubbleEnabled:
           (map['floating_bubble_enabled'] as int? ?? 0) == 1,
       hasSeenOnboarding: (map['has_seen_onboarding'] as int? ?? 0) == 1,
+      lastSeenGuideVersion: map['last_seen_guide_version'] as String?,
       pagoMovilBankCode: (map['pago_movil_bank_code'] as String?) ?? '',
       pagoMovilPhone: (map['pago_movil_phone'] as String?) ?? '',
       pagoMovilDocType: (map['pago_movil_doc_type'] as String?) ?? '',

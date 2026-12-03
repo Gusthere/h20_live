@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
-import '../data/help_content.dart';
 import '../models/app_settings.dart';
 import '../models/tank.dart';
 import '../models/venezuelan_banks.dart';
@@ -15,8 +14,8 @@ import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/onboarding_tour_dialog.dart';
-import '../widgets/screen_help_sheet.dart';
 import 'cloud_sync_screen.dart';
 
 /// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
@@ -32,6 +31,11 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final GlobalKey _appearanceGuideKey = GlobalKey();
+  final GlobalKey _rateGuideKey = GlobalKey();
+  final GlobalKey _tanksGuideKey = GlobalKey();
+  final GlobalKey _pagoMovilGuideKey = GlobalKey();
+  final GlobalKey _saveBtnGuideKey = GlobalKey();
 
   late final TextEditingController _base20LUsdCtrl;
   late final TextEditingController _bottle1LBsCtrl;
@@ -430,6 +434,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Configuración',
+      steps: [
+        CoachMarkStep(
+          targetKey: _appearanceGuideKey,
+          icon: Icons.palette_outlined,
+          title: 'Preferencias de tu teléfono',
+          description:
+              'Tema (Sistema/Claro/Oscuro) y Burbuja flotante son solo de este teléfono y funcionan para cualquier rol.',
+        ),
+        CoachMarkStep(
+          targetKey: _rateGuideKey,
+          icon: Icons.currency_exchange_rounded,
+          title: 'Tasa, precios y reglas',
+          description:
+              'Los Administradores pueden fijar tasa manual, precio base de 20 L, redondeo y política de fiados. Para Operadores es solo lectura.',
+        ),
+        CoachMarkStep(
+          targetKey: _tanksGuideKey,
+          icon: Icons.water_drop_outlined,
+          title: 'Tanques, enjuague y filtración',
+          description:
+              'Define la capacidad útil de ambos tanques, la merma por enjuague (ml) y el rendimiento de filtración (50% por defecto).',
+        ),
+        CoachMarkStep(
+          targetKey: _pagoMovilGuideKey,
+          icon: Icons.qr_code_2_rounded,
+          title: 'Pago Móvil y recorte QR local',
+          description:
+              'Al subir una captura bancaria, la app detecta y recorta el código QR 100% en tu teléfono y lo comparte con todo el local.',
+        ),
+        CoachMarkStep(
+          targetKey: _saveBtnGuideKey,
+          icon: Icons.check_rounded,
+          title: 'Guardar cambios',
+          description:
+              'Confirma aquí todos los ajustes comerciales para aplicarlos y sincronizarlos con el resto del equipo.',
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = H2oColors.of(context);
@@ -446,12 +495,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           IconButton(
             key: const Key('btn_settings_help'),
-            tooltip: 'Ayuda de Configuración',
+            tooltip: 'Guía interactiva de Configuración',
             icon: const Icon(Icons.help_outline_rounded),
-            onPressed: () => showScreenHelpSheet(
-              context,
-              screenId: HelpScreenId.settings,
-            ),
+            onPressed: _launchGuide,
           ),
         ],
         bottom: PreferredSize(
@@ -494,6 +540,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             // 0. Apariencia y Acceso Rápido (Sistema / Claro / Oscuro + Burbuja flotante)
             _SettingsCard(
+              key: _appearanceGuideKey,
               icon: Icons.palette_outlined,
               title: 'Apariencia y acceso rápido',
               subtitle: 'Se aplica y guarda al instante',
@@ -547,6 +594,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
             // 1. Tasa de Cambio
             _SettingsCard(
+              key: _rateGuideKey,
               icon: Icons.currency_exchange_rounded,
               title: 'Tasa de cambio',
               subtitle: widget.appState.settings.rateUpdatedAt != null
@@ -797,6 +845,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
             // 4. Tanques y mermas
             _SettingsCard(
+              key: _tanksGuideKey,
               icon: Icons.water_drop_outlined,
               title: 'Tanques y mermas',
               subtitle:
@@ -940,6 +989,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
             // 5. Pago Móvil y QR
             _SettingsCard(
+              key: _pagoMovilGuideKey,
               icon: Icons.qr_code_2_rounded,
               title: 'Pago Móvil y QR',
               subtitle: 'Se muestran en mostrador y recordatorios de WhatsApp',
@@ -1188,6 +1238,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
             child: SizedBox(
+              key: _saveBtnGuideKey,
               width: double.infinity,
               height: 48,
               child: FilledButton.icon(
@@ -1213,6 +1264,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 class _SettingsCard extends StatelessWidget {
   const _SettingsCard({
+    super.key,
     required this.icon,
     required this.title,
     required this.subtitle,
