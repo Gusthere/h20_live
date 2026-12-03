@@ -16,6 +16,7 @@ class CylindricalTankWidget extends StatefulWidget {
     required this.baseWaterColor,
     this.lowAlertPercent = 10,
     this.litersLabel,
+    this.estimatedRefills20L,
     this.onChanged,
     this.onTapTank,
     this.enableDirectDrag = true,
@@ -31,6 +32,7 @@ class CylindricalTankWidget extends StatefulWidget {
   final Color baseWaterColor;
   final int lowAlertPercent;
   final String? litersLabel;
+  final int? estimatedRefills20L;
   final ValueChanged<int>? onChanged;
   final VoidCallback? onTapTank;
   final bool enableDirectDrag;
@@ -124,6 +126,52 @@ class _CylindricalTankWidgetState extends State<CylindricalTankWidget> {
                   ],
                 ),
               ),
+              if (widget.estimatedRefills20L != null &&
+                  widget.estimatedRefills20L! >= 1 &&
+                  !widget.compact) ...[
+                const SizedBox(height: 5),
+                Semantics(
+                  label:
+                      'Aproximadamente ${widget.estimatedRefills20L} recargas de 20 litros',
+                  excludeSemantics: true,
+                  child: Container(
+                    key: const Key('badge_filtered_refills_estimate'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.card.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: _isLow
+                            ? tokens.danger.withValues(alpha: 0.55)
+                            : activeColor.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.local_drink_outlined,
+                          size: 11.5,
+                          color: _isLow ? tokens.danger : tokens.primary,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '≈ ${widget.estimatedRefills20L}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: _isLow ? tokens.danger : tokens.ink,
+                            height: 1.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (_isLow && !widget.compact) ...[
                 const SizedBox(height: 4),
                 Container(
