@@ -9,15 +9,21 @@ import '../app/app_state.dart';
 import '../app/app_theme.dart';
 import '../services/pricing_service.dart';
 import '../services/whatsapp_service.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/cylindrical_tank.dart';
 import '../widgets/h2o_logo_icon.dart';
 import '../widgets/report_charts.dart';
 
 /// Pantalla de reportes diarios y semanales con exportación gráfica + texto a WhatsApp (§2.6A).
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, required this.appState});
+  const ReportsScreen({
+    super.key,
+    required this.appState,
+    this.guideController,
+  });
 
   final AppState appState;
+  final ScreenGuideController? guideController;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
@@ -25,8 +31,63 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   final GlobalKey _reportCardKey = GlobalKey();
+  final GlobalKey _periodSelectorKey = GlobalKey();
+  final GlobalKey _shareActionsKey = GlobalKey();
   bool _weekly = false;
   bool _isExporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.guideController?.bind(_launchGuide);
+  }
+
+  @override
+  void didUpdateWidget(covariant ReportsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.guideController != widget.guideController) {
+      oldWidget.guideController?.unbind(_launchGuide);
+      widget.guideController?.bind(_launchGuide);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.guideController?.unbind(_launchGuide);
+    super.dispose();
+  }
+
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Reportes',
+      steps: [
+        CoachMarkStep(
+          targetKey: _periodSelectorKey,
+          icon: Icons.date_range_rounded,
+          title: 'Cierre Diario o Semanal',
+          description:
+              'Alterna entre las ventas del día de hoy (hora local del teléfono) y el acumulado de la semana.',
+          borderRadius: 24,
+        ),
+        CoachMarkStep(
+          targetKey: _reportCardKey,
+          icon: Icons.bar_chart_rounded,
+          title: 'Tarjeta de resumen',
+          description:
+              'Revisa ingresos por método de pago, unidades vendidas, estado de tanques y cuentas por cobrar en un solo vistazo.',
+        ),
+        CoachMarkStep(
+          targetKey: _shareActionsKey,
+          icon: Icons.share_rounded,
+          title: 'Enviar cierre por WhatsApp',
+          description:
+              'Genera la tarjeta como imagen PNG con el resumen de texto listo para enviar, o copia el texto al portapapeles.',
+        ),
+      ],
+    );
+  }
 
   Future<Uint8List?> _captureReportCardPng() async {
     try {
@@ -84,6 +145,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
       children: [
         SegmentedButton<bool>(
+          key: _periodSelectorKey,
           segments: const [
             ButtonSegment(
               value: false,
@@ -312,6 +374,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
         // Botones de Exportación Rápida a WhatsApp
         Row(
+          key: _shareActionsKey,
           children: [
             Expanded(
               child: FilledButton.icon(

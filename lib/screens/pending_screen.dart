@@ -10,38 +10,107 @@ import '../models/order.dart';
 import '../models/product.dart';
 import '../services/pricing_service.dart';
 import '../services/whatsapp_service.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/pending_action_modals.dart';
 
 /// Gestión de fiados pendientes, envases en custodia/por entregar
 /// y directorio de clientes (fusión Merge + recordatorio individual WhatsApp) (§2.4, §2.6B).
-class PendingScreen extends StatelessWidget {
-  const PendingScreen({super.key, required this.appState});
+class PendingScreen extends StatefulWidget {
+  const PendingScreen({
+    super.key,
+    required this.appState,
+    this.guideController,
+  });
 
   final AppState appState;
+  final ScreenGuideController? guideController;
+
+  @override
+  State<PendingScreen> createState() => _PendingScreenState();
+}
+
+class _PendingScreenState extends State<PendingScreen> {
+  final GlobalKey _tabBarGuideKey = GlobalKey();
+  final GlobalKey _listGuideKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.guideController?.bind(_launchGuide);
+  }
+
+  @override
+  void didUpdateWidget(covariant PendingScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.guideController != widget.guideController) {
+      oldWidget.guideController?.unbind(_launchGuide);
+      widget.guideController?.bind(_launchGuide);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.guideController?.unbind(_launchGuide);
+    super.dispose();
+  }
+
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Pendientes',
+      steps: [
+        CoachMarkStep(
+          targetKey: _tabBarGuideKey,
+          icon: Icons.tab_rounded,
+          title: 'Fiados, Entregas y Clientes',
+          description:
+              'Cambia entre deudas por cobrar, botellones pendientes por entregar y el directorio de clientes con sus cuentas resumidas.',
+          borderRadius: 10,
+        ),
+        CoachMarkStep(
+          targetKey: _listGuideKey,
+          icon: Icons.pending_actions_rounded,
+          title: 'Acciones por tarjeta',
+          description:
+              'Toca cualquier tarjeta para cobrar (con ajuste de efectivo), enviar recordatorio por WhatsApp eligiendo si anexar Pago Móvil, entregar eliminando la foto o reagrupar envases.',
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final debts = appState.allPendingDebtItems;
-    final deliveries = appState.allPendingDeliveryItems;
+    final debts = widget.appState.allPendingDebtItems;
+    final deliveries = widget.appState.allPendingDeliveryItems;
 
     return DefaultTabController(
       length: 3,
       child: Column(
         children: [
-          TabBar(
-            tabs: [
-              Tab(text: 'Fiados (${debts.length})'),
-              Tab(text: 'Entregas (${deliveries.length})'),
-              Tab(text: 'Clientes (${appState.customers.length})'),
-            ],
+          Container(
+            key: _tabBarGuideKey,
+            child: TabBar(
+              tabs: [
+                Tab(text: 'Fiados (${debts.length})'),
+                Tab(text: 'Entregas (${deliveries.length})'),
+                Tab(text: 'Clientes (${widget.appState.customers.length})'),
+              ],
+            ),
           ),
           Expanded(
-            child: TabBarView(
-              children: [
-                _DebtsTab(appState: appState, debts: debts),
-                _DeliveriesTab(appState: appState, deliveries: deliveries),
-                _CustomersTab(appState: appState),
-              ],
+            child: Container(
+              key: _listGuideKey,
+              child: TabBarView(
+                children: [
+                  _DebtsTab(appState: widget.appState, debts: debts),
+                  _DeliveriesTab(
+                    appState: widget.appState,
+                    deliveries: deliveries,
+                  ),
+                  _CustomersTab(appState: widget.appState),
+                ],
+              ),
             ),
           ),
         ],

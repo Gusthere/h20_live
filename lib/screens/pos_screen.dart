@@ -9,15 +9,23 @@ import '../models/order.dart';
 import '../models/product.dart';
 import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/customer_autocomplete.dart';
 import '../widgets/pago_movil_modal.dart';
 import '../widgets/pending_action_modals.dart';
 
 /// Pantalla POS de mostrador optimizada para operar con una sola mano (<5s por venta) (§2.3, §2.4).
 class PosScreen extends StatefulWidget {
-  const PosScreen({super.key, required this.appState});
+  const PosScreen({
+    super.key,
+    required this.appState,
+    this.guideController,
+    this.rateChipKey,
+  });
 
   final AppState appState;
+  final ScreenGuideController? guideController;
+  final GlobalKey? rateChipKey;
 
   @override
   State<PosScreen> createState() => _PosScreenState();
@@ -25,6 +33,70 @@ class PosScreen extends StatefulWidget {
 
 class _PosScreenState extends State<PosScreen> {
   final Map<ProductType, int> _cart = {};
+  final GlobalKey _pagoMovilGuideKey = GlobalKey();
+  final GlobalKey _featured20LGuideKey = GlobalKey();
+  final GlobalKey _cartBarGuideKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.guideController?.bind(_launchGuide);
+  }
+
+  @override
+  void didUpdateWidget(covariant PosScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.guideController != widget.guideController) {
+      oldWidget.guideController?.unbind(_launchGuide);
+      widget.guideController?.bind(_launchGuide);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.guideController?.unbind(_launchGuide);
+    super.dispose();
+  }
+
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Mostrador',
+      steps: [
+        if (widget.rateChipKey != null)
+          CoachMarkStep(
+            targetKey: widget.rateChipKey!,
+            icon: Icons.currency_exchange_rounded,
+            title: 'Tasa BCV o Manual',
+            description:
+                'Toca aquí para refrescar la tasa oficial del BCV o fijar una tasa manual (si eres Administrador).',
+            borderRadius: 20,
+          ),
+        CoachMarkStep(
+          targetKey: _pagoMovilGuideKey,
+          icon: Icons.qr_code_2_rounded,
+          title: 'Datos de Pago Móvil y QR',
+          description:
+              'Abre al instante el código QR recortado y los datos bancarios del local para mostrárselos al cliente.',
+        ),
+        CoachMarkStep(
+          targetKey: _featured20LGuideKey,
+          icon: Icons.water_drop_rounded,
+          title: 'Catálogo táctil rápido',
+          description:
+              'Toca cualquier producto para sumarlo al carrito. Los precios de 20 L, 15 L, 10 L y 5 L se calculan solos con la tasa y redondeo superior.',
+        ),
+        CoachMarkStep(
+          targetKey: _cartBarGuideKey,
+          icon: Icons.point_of_sale_rounded,
+          title: 'Carrito y botón Cobrar',
+          description:
+              'Pulsa Cobrar para confirmar el método de pago. Allí también puedes desplegar USD, pagos divididos, fiados, foto de envase o anexar deudas previas.',
+        ),
+      ],
+    );
+  }
 
   int get _totalUnits => _cart.values.fold(0, (a, b) => a + b);
 
@@ -132,25 +204,28 @@ class _PosScreenState extends State<PosScreen> {
                   ),
                 ),
               ),
-              OutlinedButton.icon(
-                key: const Key('btn_quick_pago_movil'),
-                onPressed: () => showPagoMovilModal(
-                  context,
-                  settings: settings,
-                  amountBs: _cartTotalBs,
-                ),
-                icon: Icon(
-                  Icons.qr_code_2_rounded,
-                  size: 18,
-                  color: tokens.primary,
-                ),
-                label: const Text('Pago Móvil'),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: tokens.card,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+              Container(
+                key: _pagoMovilGuideKey,
+                child: OutlinedButton.icon(
+                  key: const Key('btn_quick_pago_movil'),
+                  onPressed: () => showPagoMovilModal(
+                    context,
+                    settings: settings,
+                    amountBs: _cartTotalBs,
+                  ),
+                  icon: Icon(
+                    Icons.qr_code_2_rounded,
+                    size: 18,
+                    color: tokens.primary,
+                  ),
+                  label: const Text('Pago Móvil'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: tokens.card,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
                   ),
                 ),
               ),
@@ -163,14 +238,17 @@ class _PosScreenState extends State<PosScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
             children: [
-              _FeaturedRefillTile(
-                product: featuredProduct,
-                quantity: _cart[featuredProduct] ?? 0,
-                priceLabel: _priceLabelFor(featuredProduct),
-                onTap: () => _increment(featuredProduct),
-                onDecrement: (_cart[featuredProduct] ?? 0) > 0
-                    ? () => _decrement(featuredProduct)
-                    : null,
+              Container(
+                key: _featured20LGuideKey,
+                child: _FeaturedRefillTile(
+                  product: featuredProduct,
+                  quantity: _cart[featuredProduct] ?? 0,
+                  priceLabel: _priceLabelFor(featuredProduct),
+                  onTap: () => _increment(featuredProduct),
+                  onDecrement: (_cart[featuredProduct] ?? 0) > 0
+                      ? () => _decrement(featuredProduct)
+                      : null,
+                ),
               ),
               const SizedBox(height: 12),
               GridView.builder(
@@ -201,6 +279,7 @@ class _PosScreenState extends State<PosScreen> {
 
         // Barra inferior del carrito mixto (al alcance del pulgar)
         Container(
+          key: _cartBarGuideKey,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           decoration: BoxDecoration(
             color: tokens.card,
