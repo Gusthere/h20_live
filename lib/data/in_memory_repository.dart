@@ -322,6 +322,9 @@ class InMemoryAppRepository implements AppRepository {
       hasSeenOnboarding: keepDevicePreferences
           ? _settings.hasSeenOnboarding
           : false,
+      lastSeenGuideVersion: keepDevicePreferences
+          ? _settings.lastSeenGuideVersion
+          : null,
       updatedAt: now,
     );
     _tankEntities[TankId.rawWater] = TankEntity(

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/app_repository.dart';
+import '../data/help_content.dart';
 import '../models/app_settings.dart';
 import '../models/cloud_sync.dart';
 import '../models/customer.dart';
@@ -186,8 +187,16 @@ class AppState extends ChangeNotifier {
     bottleRinseWasteMl: _settings.bottleRinseWasteMl,
   );
   bool get hasSeenOnboarding => _settings.hasSeenOnboarding;
+  String? get lastSeenGuideVersion => _settings.lastSeenGuideVersion;
   bool get shouldAutoShowOnboarding =>
       _allowAutoOnboarding && !_settings.hasSeenOnboarding;
+  bool get shouldAutoShowWhatsNew =>
+      _allowAutoOnboarding &&
+      _settings.hasSeenOnboarding &&
+      H2oHelpContent.hasReleaseHighlights &&
+      _settings.lastSeenGuideVersion != H2oHelpContent.currentGuideVersion;
+  bool get isCloudOfflineOrPending =>
+      isCloudConnected && (_lastSyncError != null || _pendingSyncCount > 0);
   String? get lastSyncError => _lastSyncError;
   List<StoreMemberInfo> get storeMembers => List.unmodifiable(_storeMembers);
   OwnershipTransferInfo? get pendingOwnershipTransfer =>
@@ -350,9 +359,26 @@ class AppState extends ChangeNotifier {
 
   /// Marca la guía inicial de bienvenida como vista (solo en este dispositivo).
   Future<void> markOnboardingSeen() async {
-    if (_settings.hasSeenOnboarding) return;
+    if (_settings.hasSeenOnboarding &&
+        _settings.lastSeenGuideVersion == H2oHelpContent.currentGuideVersion) {
+      return;
+    }
     _settings = _settings.copyWith(
       hasSeenOnboarding: true,
+      lastSeenGuideVersion: H2oHelpContent.currentGuideVersion,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _repository.saveSettings(_settings);
+  }
+
+  /// Marca las novedades de la versión actual como vistas (solo en este dispositivo).
+  Future<void> markWhatsNewSeen() async {
+    if (_settings.lastSeenGuideVersion == H2oHelpContent.currentGuideVersion) {
+      return;
+    }
+    _settings = _settings.copyWith(
+      lastSeenGuideVersion: H2oHelpContent.currentGuideVersion,
       updatedAt: DateTime.now(),
     );
     notifyListeners();
