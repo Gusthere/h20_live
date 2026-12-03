@@ -279,7 +279,7 @@ void main() {
       expect(state.filteredTank.currentLiters, closeTo(beforeDeferred - 20.5, 1e-6));
     });
 
-    test('recarga Cruda, transfiere 1:1 a Filtrada y calibra/mide por foto', () async {
+    test('recarga Cruda, transfiere a Filtrada con rendimiento 50% por defecto y calibra/mide por foto', () async {
       await state.adjustTankLevel(
         tankId: TankId.rawWater,
         targetLiters: 400,
@@ -295,10 +295,13 @@ void main() {
       expect(added, closeTo(300, 1e-6));
       expect(state.rawTank.currentLiters, closeTo(700, 1e-6));
 
+      // Con rendimiento 50% por defecto: +250 L en Filtrada consumen 500 L de Cruda (250 L de rechazo).
       final moved = await state.transferRawToFiltered(liters: 250);
       expect(moved, closeTo(250, 1e-6));
-      expect(state.rawTank.currentLiters, closeTo(450, 1e-6));
+      expect(state.rawTank.currentLiters, closeTo(200, 1e-6));
       expect(state.filteredTank.currentLiters, closeTo(750, 1e-6));
+      // 750 L / (20 + 0.5 L enjuague) = 36 recargas completas estimadas
+      expect(state.estimatedFilteredRefills20L, 36);
 
       await state.saveTankPhotoCalibration(
         tankId: TankId.filteredWater,

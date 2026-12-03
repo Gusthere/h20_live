@@ -92,4 +92,9 @@ abstract class AppRepository {
     List<String> deletedItemIds = const [],
     List<OrderPayment> payments = const [],
   });
+
+  /// Purga todos los datos comerciales locales del local (clientes, ventas,
+  /// pendientes, historial, tanques y configuración del negocio), conservando
+  /// opcionalmente las preferencias personales del teléfono (tema, burbuja, onboarding).
+  Future<void> wipeLocalStoreData({bool keepDevicePreferences = true});
 }

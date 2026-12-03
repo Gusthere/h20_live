@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../app/app_theme.dart';
+import '../data/help_content.dart';
 import '../models/app_settings.dart';
 import '../models/tank.dart';
 import '../models/venezuelan_banks.dart';
@@ -14,6 +15,8 @@ import '../services/floating_bubble_service.dart';
 import '../services/pricing_service.dart';
 import '../utils/number_formatting.dart';
 import '../widgets/app_update_dialog.dart';
+import '../widgets/onboarding_tour_dialog.dart';
+import '../widgets/screen_help_sheet.dart';
 import 'cloud_sync_screen.dart';
 
 /// Configuración organizada en 4 tarjetas limpias (Tasa, Precios, Cobro y Pago Móvil)
@@ -42,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _filteredTankCapCtrl;
   late final TextEditingController _filteredTankAlertCtrl;
   late final TextEditingController _rinseWasteMlCtrl;
+  late final TextEditingController _filtrationYieldCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _idNumberCtrl;
 
@@ -129,6 +133,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         maxDecimals: 0,
       ),
     );
+    _filtrationYieldCtrl = TextEditingController(
+      text: NumberFormatting.formatInput(
+        s.filtrationYieldPercent.toDouble(),
+        maxDecimals: 0,
+      ),
+    );
     _phoneCtrl = TextEditingController(text: s.pagoMovilPhone);
     _idNumberCtrl = TextEditingController(text: s.pagoMovilIdNumber);
 
@@ -190,6 +200,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _filteredTankCapCtrl.dispose();
     _filteredTankAlertCtrl.dispose();
     _rinseWasteMlCtrl.dispose();
+    _filtrationYieldCtrl.dispose();
     _phoneCtrl.dispose();
     _idNumberCtrl.dispose();
     super.dispose();
@@ -229,6 +240,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final parsed = NumberFormatting.parseInt(value);
     if (parsed == null) return 'Entero inválido';
     if (parsed < 0 || parsed > 5000) return 'Entre 0 y 5.000 ml';
+    return null;
+  }
+
+  String? _validateFiltrationYield(String? value) {
+    final parsed = NumberFormatting.parseInt(value);
+    if (parsed == null) return 'Entero inválido';
+    if (parsed < 10 || parsed > 100) return 'Entre 10% y 100%';
     return null;
   }
 
@@ -300,6 +318,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ? _tryParseDouble(_cashToleranceCtrl.text)!
           : current.cashToleranceBs,
       bottleRinseWasteMl: NumberFormatting.parseInt(_rinseWasteMlCtrl.text)!,
+      filtrationYieldPercent:
+          NumberFormatting.parseInt(_filtrationYieldCtrl.text)!,
       floatingBubbleEnabled: _floatingBubbleEnabled,
       pagoMovilBankCode: _selectedBankCode,
       pagoMovilPhone: _phoneCtrl.text.trim(),
@@ -423,6 +443,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Configuración'),
+        actions: [
+          IconButton(
+            key: const Key('btn_settings_help'),
+            tooltip: 'Ayuda de Configuración',
+            icon: const Icon(Icons.help_outline_rounded),
+            onPressed: () => showScreenHelpSheet(
+              context,
+              screenId: HelpScreenId.settings,
+            ),
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Divider(height: 1, color: tokens.border),
@@ -877,6 +908,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       suffixText: 'ml',
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const Key('field_filtration_yield_percent'),
+                    controller: _filtrationYieldCtrl,
+                    enabled: isAdmin,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: const [
+                      ThousandsSeparatorInputFormatter(allowDecimal: false),
+                    ],
+                    validator: _validateFiltrationYield,
+                    decoration: const InputDecoration(
+                      labelText: 'Rendimiento de filtración (Cruda → Filtrada)',
+                      helperText:
+                          '50% = se pierde la mitad (200 L cruda → 100 L filtrada)',
+                      suffixText: '%',
+                    ),
+                  ),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),
                     child: Divider(),
@@ -1098,24 +1146,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Aplicación y actualizaciones',
               subtitle:
                   'Versión instalada: v${_installedVersion.versionName} (build ${_installedVersion.buildNumber})',
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed:
-                      _isCheckingUpdate ? null : _checkForUpdatesManually,
-                  icon: _isCheckingUpdate
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh_rounded, size: 18),
-                  label: Text(
-                    _isCheckingUpdate
-                        ? 'Buscando actualizaciones...'
-                        : 'Buscar actualizaciones',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed:
+                        _isCheckingUpdate ? null : _checkForUpdatesManually,
+                    icon: _isCheckingUpdate
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(
+                      _isCheckingUpdate
+                          ? 'Buscando actualizaciones...'
+                          : 'Buscar actualizaciones',
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const Key('btn_reopen_onboarding_tour'),
+                    onPressed: () => showOnboardingTourDialog(context),
+                    icon: const Icon(Icons.menu_book_outlined, size: 18),
+                    label: const Text('Ver guía rápida de bienvenida'),
+                  ),
+                ],
               ),
             ),
           ],

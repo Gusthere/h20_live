@@ -129,6 +129,7 @@ class DashboardScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: CylindricalTankWidget(
@@ -151,22 +152,67 @@ class DashboardScreen extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: CylindricalTankWidget(
-                          key: const Key('tank_filtered'),
-                          title: filteredTank.id.title,
-                          subtitle: filteredTank.id.subtitle,
-                          percent: filteredTank.fillPercentRounded,
-                          lowAlertPercent: filteredTank.lowAlertPercent,
-                          litersLabel:
-                              '${NumberFormatting.formatInput(filteredTank.currentLiters, maxDecimals: 0)} L',
-                          baseWaterColor: tokens.primary,
-                          enableDirectDrag: false,
-                          showStepControls: false,
-                          onTapTank: () => _showTankAdjustModal(
-                            context,
-                            tank: filteredTank,
-                            waterColor: tokens.primary,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CylindricalTankWidget(
+                              key: const Key('tank_filtered'),
+                              title: filteredTank.id.title,
+                              subtitle: filteredTank.id.subtitle,
+                              percent: filteredTank.fillPercentRounded,
+                              lowAlertPercent: filteredTank.lowAlertPercent,
+                              litersLabel:
+                                  '${NumberFormatting.formatInput(filteredTank.currentLiters, maxDecimals: 0)} L',
+                              baseWaterColor: tokens.primary,
+                              enableDirectDrag: false,
+                              showStepControls: false,
+                              onTapTank: () => _showTankAdjustModal(
+                                context,
+                                tank: filteredTank,
+                                waterColor: tokens.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              key: const Key('badge_filtered_refills_estimate'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.refillTint,
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: tokens.primary.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ExcludeSemantics(
+                                    child: Icon(
+                                      Icons.local_drink_outlined,
+                                      size: 13,
+                                      color: tokens.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '≈ ${appState.estimatedFilteredRefills20L} recargas 20 L',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: tokens.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -669,11 +715,14 @@ class DashboardScreen extends StatelessWidget {
   Future<void> _showTransferModal(BuildContext context) {
     final rawTank = appState.rawTank;
     final filteredTank = appState.filteredTank;
-    final maxTransfer = TankInventoryService.clampTransferLiters(
-      requestedLiters: rawTank.usableCapacityLiters,
+    final yieldPercent = appState.settings.filtrationYieldPercent;
+    final maxBreakdown = TankInventoryService.calculateFiltrationTransfer(
+      requestedFilteredLiters: filteredTank.usableCapacityLiters,
       rawTank: rawTank,
       filteredTank: filteredTank,
+      yieldPercent: yieldPercent,
     );
+    final maxTransfer = maxBreakdown.filteredAddedLiters;
     final initialFilteredPct = filteredTank.fillPercentRounded;
     final maxTargetLiters = filteredTank.currentLiters + maxTransfer;
     final maxTargetPct = filteredTank.usableCapacityLiters > 0
@@ -692,14 +741,30 @@ class DashboardScreen extends StatelessWidget {
           final tokens = H2oColors.of(ctx);
           final targetLiters =
               (filteredTank.usableCapacityLiters * targetFilteredPct) / 100.0;
-          final transferLiters = (targetLiters - filteredTank.currentLiters)
-              .clamp(0.0, maxTransfer);
-          final remainingRawLiters = (rawTank.currentLiters - transferLiters)
-              .clamp(0.0, rawTank.usableCapacityLiters);
+          final requestedFiltered =
+              (targetLiters - filteredTank.currentLiters).clamp(0.0, maxTransfer);
+          final breakdown = TankInventoryService.calculateFiltrationTransfer(
+            requestedFilteredLiters: requestedFiltered,
+            rawTank: rawTank,
+            filteredTank: filteredTank,
+            yieldPercent: yieldPercent,
+          );
+          final transferLiters = breakdown.filteredAddedLiters;
+          final rawConsumedLiters = breakdown.rawConsumedLiters;
+          final rejectionWasteLiters = breakdown.rejectionWasteLiters;
+          final remainingRawLiters =
+              (rawTank.currentLiters - rawConsumedLiters).clamp(
+                0.0,
+                rawTank.usableCapacityLiters,
+              );
           final remainingRawPct = rawTank.usableCapacityLiters > 0
               ? ((remainingRawLiters / rawTank.usableCapacityLiters) * 100.0)
                     .round()
               : 0;
+          final targetRefills = TankInventoryService.estimateRefills20L(
+            availableLiters: targetLiters,
+            bottleRinseWasteMl: appState.settings.bottleRinseWasteMl,
+          );
 
           return SafeArea(
             child: SingleChildScrollView(
@@ -743,7 +808,7 @@ class DashboardScreen extends StatelessWidget {
                     )
                   else ...[
                     Text(
-                      'Disponible en Cruda: ${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L · Máximo en Tanque 2: $maxTargetPct%',
+                      'Rendimiento $yieldPercent% · Cruda: ${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L · Máx. en Tanque 2: $maxTargetPct%',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: tokens.muted),
                     ),
@@ -751,7 +816,7 @@ class DashboardScreen extends StatelessWidget {
                     Center(
                       child: CylindricalTankWidget(
                         title: 'Tanque 2 (Filtrada)',
-                        subtitle: 'Arrastra hasta el nuevo nivel',
+                        subtitle: '≈ $targetRefills recargas de 20 L',
                         percent: targetFilteredPct,
                         lowAlertPercent: filteredTank.lowAlertPercent,
                         litersLabel:
@@ -801,7 +866,9 @@ class DashboardScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     Text(
                       transferLiters > 0
-                          ? 'Trasvasando +${NumberFormatting.formatInput(transferLiters, maxDecimals: 0)} L · Cruda quedará en $remainingRawPct% (${NumberFormatting.formatInput(remainingRawLiters, maxDecimals: 0)} L)'
+                          ? '+${NumberFormatting.formatInput(transferLiters, maxDecimals: 0)} L Filtrada · Consume ${NumberFormatting.formatInput(rawConsumedLiters, maxDecimals: 0)} L de Cruda'
+                                '${rejectionWasteLiters > 0 ? ' (${NumberFormatting.formatInput(rejectionWasteLiters, maxDecimals: 0)} L rechazo)' : ''}\n'
+                                'Cruda quedará en $remainingRawPct% (${NumberFormatting.formatInput(remainingRawLiters, maxDecimals: 0)} L)'
                           : 'Sube el nivel de Tanque 2 o mide con foto.',
                       textAlign: TextAlign.center,
                       style: TextStyle(

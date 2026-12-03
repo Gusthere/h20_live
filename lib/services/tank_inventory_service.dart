@@ -15,6 +15,22 @@ class WaterDeductionBreakdown {
   double get totalLiters => netLiters + rinseWasteLiters;
 }
 
+/// Desglose de una filtración Tanque 1 (Cruda) → Tanque 2 (Filtrada) considerando
+/// el rendimiento de ósmosis inversa (por defecto 50%: se pierde la mitad en rechazo).
+class FiltrationTransferBreakdown {
+  const FiltrationTransferBreakdown({
+    required this.filteredAddedLiters,
+    required this.rawConsumedLiters,
+    required this.rejectionWasteLiters,
+  });
+
+  final double filteredAddedLiters;
+  final double rawConsumedLiters;
+  final double rejectionWasteLiters;
+
+  bool get hasTransfer => filteredAddedLiters > 0 && rawConsumedLiters > 0;
+}
+
 /// Reglas puras de inventario de agua para los dos tanques independientes
 /// (deducción por ventas/entregas, transferencia 1:1 y fórmula proyectiva 1/r).
 class TankInventoryService {
@@ -69,18 +85,74 @@ class TankInventoryService {
     return !itemConsumesWaterAtCreation(item);
   }
 
-  /// Calcula los litros efectivos que se pueden transferir 1:1 de Cruda → Filtrada,
-  /// limitado por el agua disponible en Cruda y el espacio libre en Filtrada.
+  /// Estima cuántas recargas estándar de **20 L** representa el agua disponible
+  /// en el Tanque 2 (Agua Filtrada), descontando la merma de enjuague por botellón.
+  static int estimateRefills20L({
+    required double availableLiters,
+    required int bottleRinseWasteMl,
+  }) {
+    if (availableLiters <= 0) return 0;
+    final litersPerJug = 20.0 + (bottleRinseWasteMl.clamp(0, 5000) / 1000.0);
+    if (litersPerJug <= 0) return 0;
+    return ((availableLiters + 1e-9) / litersPerJug).floor();
+  }
+
+  /// Calcula el desglose real de una filtración de Agua Cruda → Agua Filtrada
+  /// aplicando el rendimiento [yieldPercent] (por defecto 50%: 200 L cruda → 100 L filtrada + 100 L rechazo).
+  static FiltrationTransferBreakdown calculateFiltrationTransfer({
+    required double requestedFilteredLiters,
+    required TankEntity rawTank,
+    required TankEntity filteredTank,
+    int yieldPercent = 50,
+  }) {
+    if (requestedFilteredLiters <= 0 ||
+        rawTank.currentLiters <= 0 ||
+        filteredTank.freeCapacityLiters <= 0) {
+      return const FiltrationTransferBreakdown(
+        filteredAddedLiters: 0.0,
+        rawConsumedLiters: 0.0,
+        rejectionWasteLiters: 0.0,
+      );
+    }
+
+    final yieldRatio = yieldPercent.clamp(10, 100) / 100.0;
+    final maxFilteredFromRaw = rawTank.currentLiters * yieldRatio;
+    final maxAllowedFiltered =
+        maxFilteredFromRaw < filteredTank.freeCapacityLiters
+            ? maxFilteredFromRaw
+            : filteredTank.freeCapacityLiters;
+
+    final filteredAdded = requestedFilteredLiters.clamp(0.0, maxAllowedFiltered);
+    final rawConsumed = (filteredAdded / yieldRatio).clamp(
+      0.0,
+      rawTank.currentLiters,
+    );
+    final rejectionWaste = (rawConsumed - filteredAdded).clamp(
+      0.0,
+      rawConsumed,
+    );
+
+    return FiltrationTransferBreakdown(
+      filteredAddedLiters: filteredAdded,
+      rawConsumedLiters: rawConsumed,
+      rejectionWasteLiters: rejectionWaste,
+    );
+  }
+
+  /// Calcula los litros efectivos de Agua Filtrada que se pueden obtener desde Cruda,
+  /// limitado por el agua disponible en Cruda (según [yieldPercent]) y el espacio libre en Filtrada.
   static double clampTransferLiters({
     required double requestedLiters,
     required TankEntity rawTank,
     required TankEntity filteredTank,
+    int yieldPercent = 100,
   }) {
-    if (requestedLiters <= 0) return 0.0;
-    final maxAllowed = rawTank.currentLiters < filteredTank.freeCapacityLiters
-        ? rawTank.currentLiters
-        : filteredTank.freeCapacityLiters;
-    return requestedLiters.clamp(0.0, maxAllowed);
+    return calculateFiltrationTransfer(
+      requestedFilteredLiters: requestedLiters,
+      rawTank: rawTank,
+      filteredTank: filteredTank,
+      yieldPercent: yieldPercent,
+    ).filteredAddedLiters;
   }
 
   /// Fórmula proyectiva inversa (1/r) para calcular el porcentaje útil de llenado:

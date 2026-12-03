@@ -7,10 +7,14 @@ description: Prepara una nueva versión (release) de H2O Live validando pruebas,
 
 Tu objetivo es preparar una versión publicable y segura de **H2O Live** sin romper a los operadores que ya usan la app en campo.
 
-## Paso 1: Verificación previa
-1. Ejecuta `git status --porcelain` y confirma que el árbol de trabajo esté limpio (si hay cambios pendientes, haz commit primero o pregúntale al usuario).
-2. Verifica la rama actual (`git branch --show-current`): los releases de producción deben salir desde `main` (o `master`) tras haber sido validados en `develop`.
-3. Ejecuta obligatoriamente:
+## Paso 1: Actualizar módulos de ayuda y verificar pruebas
+1. **Revisión obligatoria de ayuda (`lib/data/help_content.dart`):** Antes de subir la versión, revisa `git log` / cambios incluidos en el release y actualiza:
+   - `H2oHelpContent.currentGuideVersion` con la nueva versión `vX.Y.Z`.
+   - `H2oHelpContent.onboardingSteps` si cambió algún flujo clave para usuarios nuevos.
+   - Las guías contextuales por pantalla (`HelpScreenId`: Inicio, Mostrador, Pendientes, Reportes, Configuración, Nube y Multiusuario) para documentar cualquier botón, rol o regla nueva.
+2. Ejecuta `git status --porcelain` y confirma que el árbol de trabajo esté limpio (si hay cambios pendientes, haz commit primero o pregúntale al usuario).
+3. Verifica la rama actual (`git branch --show-current`): los releases de producción deben salir desde `main` (o `master`) tras haber sido validados en `develop`.
+4. Ejecuta obligatoriamente:
    - `flutter analyze --no-pub` (debe terminar con 0 errores y 0 advertencias).
    - `flutter test --no-pub` (100% de las pruebas en verde).
    Si algo falla, detente y corrígelo antes de continuar.

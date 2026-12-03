@@ -109,6 +109,18 @@ class SupabaseRealtimeService {
               'table': 'order_payments',
               'filter': 'store_id=eq.$storeId',
             },
+            {
+              'event': '*',
+              'schema': 'public',
+              'table': 'store_members',
+              'filter': 'store_id=eq.$storeId',
+            },
+            {
+              'event': '*',
+              'schema': 'public',
+              'table': 'store_ownership_transfers',
+              'filter': 'store_id=eq.$storeId',
+            },
           ],
         },
         'access_token': accessToken,

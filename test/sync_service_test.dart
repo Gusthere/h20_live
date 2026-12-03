@@ -2,9 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:h20_live/app/app_state.dart';
+import 'package:h20_live/app/app_theme.dart';
+import 'package:h20_live/data/help_content.dart';
 import 'package:h20_live/data/in_memory_repository.dart';
 import 'package:h20_live/models/app_settings.dart';
 import 'package:h20_live/models/cloud_sync.dart';
+import 'package:h20_live/models/customer.dart';
 import 'package:h20_live/models/order.dart';
 import 'package:h20_live/models/product.dart';
 import 'package:h20_live/models/tank.dart';
@@ -14,6 +17,8 @@ import 'package:h20_live/services/media_service.dart';
 import 'package:h20_live/services/supabase_cloud_client.dart';
 import 'package:h20_live/services/supabase_realtime_service.dart';
 import 'package:h20_live/services/sync_service.dart';
+import 'package:h20_live/widgets/onboarding_tour_dialog.dart';
+import 'package:h20_live/widgets/screen_help_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -830,7 +835,7 @@ void main() {
       expect(join['event'], 'phx_join');
       final changes =
           ((join['payload'] as Map)['config'] as Map)['postgres_changes'] as List;
-      expect(changes.length, 6);
+      expect(changes.length, 8);
 
       final table = SupabaseRealtimeService.parseRemoteChangeTable(
         jsonEncode({
@@ -880,6 +885,273 @@ void main() {
         find.byKey(const Key('field_rinse_waste_ml')),
       );
       expect(rinseField.enabled, isFalse);
+    });
+  });
+
+  group('Seguridad de roles v2.2 (OPERATOR wipe, SUPERADMIN 15 min y expulsión)', () {
+    test('OPERATOR borra obligatoriamente todos los datos comerciales locales al cerrar sesión', () async {
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.operator));
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+      await state.setThemePreference(AppThemePreference.dark);
+      await state.markOnboardingSeen();
+      final customer = await state.upsertCustomer(name: 'Cliente Operador');
+      await state.registerSale(
+        customerId: customer.id,
+        lines: const [
+          DraftOrderLine(
+            product: ProductType.refill20L,
+            quantity: 1,
+            status: OrderItemStatus.deliveredPaid,
+          ),
+        ],
+        paymentInputs: const [
+          DraftPaymentInput(
+            method: PaymentMethod.cashBs,
+            expectedBs: 45,
+            receivedBs: 45,
+          ),
+        ],
+      );
+      expect(state.customers, isNotEmpty);
+      expect(state.orders, isNotEmpty);
+
+      // Aunque se pase wipeLocalData: false, para OPERATOR siempre se borra todo el negocio.
+      await state.signOutCloud(wipeLocalData: false);
+
+      expect(state.isCloudConnected, isFalse);
+      expect(state.customers, isEmpty);
+      expect(state.orders, isEmpty);
+      expect(state.items, isEmpty);
+      expect(state.payments, isEmpty);
+      expect(state.pendingSyncCount, 0);
+      // Preferencias personales del dispositivo se conservan
+      expect(state.settings.themePreference, AppThemePreference.dark);
+      expect(state.hasSeenOnboarding, isTrue);
+    });
+
+    test('ADMIN puede conservar datos locales al cerrar sesión o limpiarlos si lo solicita', () async {
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.admin));
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+      await state.upsertCustomer(name: 'Cliente Admin');
+      expect(state.customers.length, 1);
+
+      await state.signOutCloud(wipeLocalData: false);
+      expect(state.customers.length, 1);
+
+      // Si vuelve a conectar y cierra pidiendo limpieza explícita, sí borra
+      await repo.saveCloudSession(_buildSession(role: CloudRole.superadmin));
+      await state.init(fetchRateOnStartup: false);
+      expect(state.isStoreSuperAdmin, isTrue);
+      await state.signOutCloud(wipeLocalData: true);
+      expect(state.customers, isEmpty);
+    });
+
+    test('expulsión remota detectada en sync limpia datos locales del dispositivo', () async {
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.operator));
+      final now = DateTime.now();
+      await repo.upsertCustomer(
+        Customer(
+          id: 'cust-sensitive',
+          name: 'Cliente Sensible',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final mockHttp = MockClient((request) async {
+        if (request.url.path == '/rest/v1/rpc/sync_pull_changes' ||
+            request.url.path == '/rest/v1/rpc/sync_push_batch' ||
+            request.url.path == '/functions/v1/sync-push') {
+          return http.Response(
+            jsonEncode({'message': 'No perteneces a este local'}),
+            403,
+          );
+        }
+        return http.Response(jsonEncode([]), 200);
+      });
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+      expect(state.customers.length, 1);
+
+      final result = await state.syncWithCloud();
+      expect(result.membershipRevoked, isTrue);
+      expect(state.isCloudConnected, isFalse);
+      expect(state.customers, isEmpty);
+    });
+
+    test('traspaso de SUPERADMIN valida contraseña y expira en 15 minutos', () async {
+      final repo = InMemoryAppRepository();
+      await repo.saveCloudSession(_buildSession(role: CloudRole.superadmin));
+      bool reauthCalled = false;
+      bool requestRpcCalled = false;
+      final now = DateTime.now().toUtc();
+      final expiresAt = now.add(const Duration(minutes: 15));
+
+      final mockHttp = MockClient((request) async {
+        if (request.url.path == '/auth/v1/token') {
+          reauthCalled = true;
+          return http.Response(
+            jsonEncode({
+              'access_token': 'jwt-fresh',
+              'refresh_token': 'ref-fresh',
+              'expires_in': 3600,
+              'user': {'id': 'user-1'},
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/request_ownership_transfer') {
+          requestRpcCalled = true;
+          return http.Response(
+            jsonEncode({
+              'id': 'tr-1',
+              'store_id': 'store-1',
+              'from_user_id': 'user-1',
+              'to_user_id': 'user-admin-2',
+              'status': 'pending',
+              'expires_at': expiresAt.toIso8601String(),
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/rest/v1/store_ownership_transfers') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'tr-1',
+                'store_id': 'store-1',
+                'from_user_id': 'user-1',
+                'to_user_id': 'user-admin-2',
+                'status': 'pending',
+                'created_at': now.toIso8601String(),
+                'expires_at': expiresAt.toIso8601String(),
+              },
+            ]),
+            200,
+          );
+        }
+        if (request.url.path == '/rest/v1/store_members') {
+          return http.Response(
+            jsonEncode([
+              {
+                'user_id': 'user-1',
+                'role': 'superadmin',
+                'joined_at': now.toIso8601String(),
+                'profiles': {
+                  'username': 'dueno',
+                  'display_name': 'Dueño',
+                  'email': 'admin@h2o.test',
+                },
+              },
+              {
+                'user_id': 'user-admin-2',
+                'role': 'admin',
+                'joined_at': now.toIso8601String(),
+                'profiles': {
+                  'username': 'socio_admin',
+                  'display_name': 'Socio',
+                  'email': 'socio@h2o.test',
+                },
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response(jsonEncode([]), 200);
+      });
+
+      final state = AppState(
+        repository: repo,
+        exchangeRateService: ExchangeRateService(),
+        mediaService: _NoopMediaService(),
+        cloudClient: SupabaseCloudClient(httpClient: mockHttp),
+        enableRealtime: false,
+      );
+      await state.init(fetchRateOnStartup: false);
+
+      await state.requestOwnershipTransfer(
+        targetUserId: 'user-admin-2',
+        currentPassword: 'MiPassword123',
+      );
+
+      expect(reauthCalled, isTrue);
+      expect(requestRpcCalled, isTrue);
+      expect(state.pendingOwnershipTransfer, isNotNull);
+      expect(state.pendingOwnershipTransfer!.toUserId, 'user-admin-2');
+      expect(
+        state.pendingOwnershipTransfer!.remainingTime.inMinutes,
+        lessThanOrEqualTo(15),
+      );
+    });
+  });
+
+  group('Sistema de Ayuda (Tour inicial y guía por pantalla)', () {
+    testWidgets('renderiza tour de bienvenida y hoja de ayuda sin overflow a 360px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Column(
+                children: [
+                  ElevatedButton(
+                    onPressed: () => showOnboardingTourDialog(context),
+                    child: const Text('Abrir Tour'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => showScreenHelpSheet(
+                      context,
+                      screenId: HelpScreenId.cloudSync,
+                    ),
+                    child: const Text('Abrir Ayuda'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Abrir Tour'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vende en menos de 5 segundos'), findsOneWidget);
+      await tester.tap(find.text('Siguiente'));
+      await tester.pumpAndSettle();
+      expect(find.text('Control real de ambos tanques'), findsOneWidget);
+      await tester.tap(find.text('Saltar'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Abrir Ayuda'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ayuda · Nube y Multiusuario'), findsOneWidget);
+      expect(find.textContaining('Superadministrador'), findsWidgets);
     });
   });
 }

@@ -13,7 +13,7 @@ import 'app_repository.dart';
 /// (UUIDs como claves primarias y marcas `created_at` / `updated_at`).
 class SqliteAppRepository implements AppRepository {
   static const _dbName = 'h2o_live.db';
-  static const _dbVersion = 7;
+  static const _dbVersion = 8;
 
   Database? _db;
 
@@ -50,7 +50,9 @@ class SqliteAppRepository implements AppRepository {
             cash_tolerance_enabled INTEGER NOT NULL DEFAULT 1,
             cash_tolerance_bs REAL NOT NULL,
             bottle_rinse_waste_ml INTEGER NOT NULL DEFAULT 500,
+            filtration_yield_percent INTEGER NOT NULL DEFAULT 50,
             floating_bubble_enabled INTEGER NOT NULL DEFAULT 0,
+            has_seen_onboarding INTEGER NOT NULL DEFAULT 0,
             pago_movil_bank_code TEXT NOT NULL,
             pago_movil_phone TEXT NOT NULL,
             pago_movil_doc_type TEXT NOT NULL,
@@ -378,6 +380,14 @@ class SqliteAppRepository implements AppRepository {
           ''');
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_sync_outbox_created ON sync_outbox(created_at ASC)',
+          );
+        }
+        if (oldVersion < 8) {
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN filtration_yield_percent INTEGER NOT NULL DEFAULT 50',
+          );
+          await db.execute(
+            'ALTER TABLE settings ADD COLUMN has_seen_onboarding INTEGER NOT NULL DEFAULT 0',
           );
         }
       },
@@ -854,6 +864,69 @@ class SqliteAppRepository implements AppRepository {
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
+    });
+  }
+
+  @override
+  Future<void> wipeLocalStoreData({bool keepDevicePreferences = true}) async {
+    final currentSettings = await getSettings();
+    final now = DateTime.now();
+    final cleanSettings = AppSettings(
+      themePreference: keepDevicePreferences
+          ? currentSettings.themePreference
+          : AppThemePreference.system,
+      floatingBubbleEnabled: keepDevicePreferences
+          ? currentSettings.floatingBubbleEnabled
+          : false,
+      hasSeenOnboarding: keepDevicePreferences
+          ? currentSettings.hasSeenOnboarding
+          : false,
+      updatedAt: now,
+    );
+
+    await _database.transaction((txn) async {
+      await txn.delete('order_payments');
+      await txn.delete('order_items');
+      await txn.delete('orders');
+      await txn.delete('customers');
+      await txn.delete('tank_logs');
+      await txn.delete('sync_outbox');
+      await txn.insert(
+        'settings',
+        cleanSettings.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'tanks',
+        TankEntity(
+          id: TankId.rawWater,
+          usableCapacityLiters: 1000.0,
+          currentLiters: 800.0,
+          lowAlertPercent: 10,
+          updatedAt: now,
+        ).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'tanks',
+        TankEntity(
+          id: TankId.filteredWater,
+          usableCapacityLiters: 1000.0,
+          currentLiters: 800.0,
+          lowAlertPercent: 10,
+          updatedAt: now,
+        ).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.insert(
+        'tank_levels',
+        TankLevels(
+          rawWaterPercent: 80,
+          filteredWaterPercent: 80,
+          updatedAt: now,
+        ).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     });
   }
 }
