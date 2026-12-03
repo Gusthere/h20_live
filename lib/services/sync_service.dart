@@ -280,7 +280,12 @@ class SyncService {
         clockDriftSeconds: driftSeconds,
       );
     } catch (e) {
-      return SyncRunResult(errorMessage: e.toString());
+      final msg = e.toString();
+      final revoked = msg.toLowerCase().contains('no perteneces a este local');
+      return SyncRunResult(
+        errorMessage: msg,
+        membershipRevoked: revoked,
+      );
     }
   }
 
@@ -377,6 +382,9 @@ class SyncService {
         bottleRinseWasteMl:
             (storeMap['bottle_rinse_waste_ml'] as num?)?.toInt() ??
             localSettings.bottleRinseWasteMl,
+        filtrationYieldPercent:
+            (storeMap['filtration_yield_percent'] as num?)?.toInt() ??
+            localSettings.filtrationYieldPercent,
         pagoMovilBankCode:
             (storeMap['pago_movil_bank_code'] as String?) ??
             localSettings.pagoMovilBankCode,

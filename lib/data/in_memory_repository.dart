@@ -308,4 +308,46 @@ class InMemoryAppRepository implements AppRepository {
       _payments[p.id] = p;
     }
   }
+
+  @override
+  Future<void> wipeLocalStoreData({bool keepDevicePreferences = true}) async {
+    final now = DateTime.now();
+    _settings = AppSettings(
+      themePreference: keepDevicePreferences
+          ? _settings.themePreference
+          : AppThemePreference.system,
+      floatingBubbleEnabled: keepDevicePreferences
+          ? _settings.floatingBubbleEnabled
+          : false,
+      hasSeenOnboarding: keepDevicePreferences
+          ? _settings.hasSeenOnboarding
+          : false,
+      updatedAt: now,
+    );
+    _tankEntities[TankId.rawWater] = TankEntity(
+      id: TankId.rawWater,
+      usableCapacityLiters: 1000.0,
+      currentLiters: 800.0,
+      lowAlertPercent: 10,
+      updatedAt: now,
+    );
+    _tankEntities[TankId.filteredWater] = TankEntity(
+      id: TankId.filteredWater,
+      usableCapacityLiters: 1000.0,
+      currentLiters: 800.0,
+      lowAlertPercent: 10,
+      updatedAt: now,
+    );
+    _tanks = TankLevels(
+      rawWaterPercent: 80,
+      filteredWaterPercent: 80,
+      updatedAt: now,
+    );
+    _tankLogs.clear();
+    _customers.clear();
+    _orders.clear();
+    _items.clear();
+    _payments.clear();
+    _outbox.clear();
+  }
 }

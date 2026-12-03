@@ -73,7 +73,9 @@ class AppSettings {
     this.cashToleranceEnabled = true,
     this.cashToleranceBs = 10.0,
     this.bottleRinseWasteMl = 500,
+    this.filtrationYieldPercent = 50,
     this.floatingBubbleEnabled = false,
+    this.hasSeenOnboarding = false,
     this.pagoMovilBankCode = '',
     this.pagoMovilPhone = '',
     this.pagoMovilDocType = '',
@@ -123,8 +125,15 @@ class AppSettings {
   /// Merma configurable en mililitros por enjuague de cada botellón recargado (por defecto 500 ml).
   final int bottleRinseWasteMl;
 
+  /// Rendimiento de filtración de Agua Cruda → Agua Filtrada en porcentaje (por defecto 50%:
+  /// 200 L de agua cruda producen 100 L de agua filtrada y 100 L de rechazo).
+  final int filtrationYieldPercent;
+
   /// Activa la burbuja flotante sobre otras apps para volver rápido al Mostrador.
   final bool floatingBubbleEnabled;
+
+  /// Indica si el usuario ya vio (o saltó) la guía rápida de bienvenida en este dispositivo.
+  final bool hasSeenOnboarding;
 
   /// Código SUDEBAN de 4 dígitos del banco para Pago Móvil (ej. `0134`).
   final String pagoMovilBankCode;
@@ -179,7 +188,9 @@ class AppSettings {
     bool? cashToleranceEnabled,
     double? cashToleranceBs,
     int? bottleRinseWasteMl,
+    int? filtrationYieldPercent,
     bool? floatingBubbleEnabled,
+    bool? hasSeenOnboarding,
     String? pagoMovilBankCode,
     String? pagoMovilPhone,
     String? pagoMovilDocType,
@@ -206,8 +217,14 @@ class AppSettings {
         0,
         5000,
       ),
+      filtrationYieldPercent:
+          (filtrationYieldPercent ?? this.filtrationYieldPercent).clamp(
+            10,
+            100,
+          ),
       floatingBubbleEnabled:
           floatingBubbleEnabled ?? this.floatingBubbleEnabled,
+      hasSeenOnboarding: hasSeenOnboarding ?? this.hasSeenOnboarding,
       pagoMovilBankCode: pagoMovilBankCode ?? this.pagoMovilBankCode,
       pagoMovilPhone: pagoMovilPhone ?? this.pagoMovilPhone,
       pagoMovilDocType: pagoMovilDocType ?? this.pagoMovilDocType,
@@ -235,7 +252,9 @@ class AppSettings {
     'cash_tolerance_enabled': cashToleranceEnabled ? 1 : 0,
     'cash_tolerance_bs': cashToleranceBs,
     'bottle_rinse_waste_ml': bottleRinseWasteMl,
+    'filtration_yield_percent': filtrationYieldPercent,
     'floating_bubble_enabled': floatingBubbleEnabled ? 1 : 0,
+    'has_seen_onboarding': hasSeenOnboarding ? 1 : 0,
     'pago_movil_bank_code': pagoMovilBankCode,
     'pago_movil_phone': pagoMovilPhone,
     'pago_movil_doc_type': pagoMovilDocType,
@@ -268,8 +287,11 @@ class AppSettings {
         0,
         5000,
       ),
+      filtrationYieldPercent: ((map['filtration_yield_percent'] as int?) ?? 50)
+          .clamp(10, 100),
       floatingBubbleEnabled:
           (map['floating_bubble_enabled'] as int? ?? 0) == 1,
+      hasSeenOnboarding: (map['has_seen_onboarding'] as int? ?? 0) == 1,
       pagoMovilBankCode: (map['pago_movil_bank_code'] as String?) ?? '',
       pagoMovilPhone: (map['pago_movil_phone'] as String?) ?? '',
       pagoMovilDocType: (map['pago_movil_doc_type'] as String?) ?? '',

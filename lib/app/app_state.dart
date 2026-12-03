@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/app_repository.dart';
@@ -124,6 +126,7 @@ class AppState extends ChangeNotifier {
   List<OrderPayment> _payments = [];
 
   bool _isLoading = true;
+  bool _allowAutoOnboarding = false;
   bool _isSyncingRate = false;
   bool _wasFilteredTankLow = false;
   String? _rateStatusNote;
@@ -133,6 +136,7 @@ class AppState extends ChangeNotifier {
   bool _isUpdatingQr = false;
   String? _lastSyncError;
   List<StoreMemberInfo> _storeMembers = const [];
+  OwnershipTransferInfo? _pendingOwnershipTransfer;
   Timer? _tankSaveDebounce;
   final ValueNotifier<AppThemePreference> themePreferenceNotifier =
       ValueNotifier<AppThemePreference>(AppThemePreference.system);
@@ -165,6 +169,8 @@ class AppState extends ChangeNotifier {
   MediaService get mediaService => _mediaService;
   CloudSession? get cloudSession => _cloudSession;
   bool get isCloudConnected => _cloudSession?.hasActiveStore == true;
+  bool get isStoreSuperAdmin =>
+      !isCloudConnected || (_cloudSession?.isSuperAdmin ?? false);
   bool get isStoreAdmin => !isCloudConnected || (_cloudSession?.isAdmin ?? false);
   bool get canDeleteDebt =>
       !isCloudConnected ||
@@ -175,8 +181,17 @@ class AppState extends ChangeNotifier {
   bool get isRealtimeConnected => _realtimeService?.isConnected ?? false;
   bool get hasLocalDataToMigrate =>
       _customers.isNotEmpty || _orders.isNotEmpty || _items.isNotEmpty;
+  int get estimatedFilteredRefills20L => TankInventoryService.estimateRefills20L(
+    availableLiters: _filteredTank.currentLiters,
+    bottleRinseWasteMl: _settings.bottleRinseWasteMl,
+  );
+  bool get hasSeenOnboarding => _settings.hasSeenOnboarding;
+  bool get shouldAutoShowOnboarding =>
+      _allowAutoOnboarding && !_settings.hasSeenOnboarding;
   String? get lastSyncError => _lastSyncError;
   List<StoreMemberInfo> get storeMembers => List.unmodifiable(_storeMembers);
+  OwnershipTransferInfo? get pendingOwnershipTransfer =>
+      _pendingOwnershipTransfer;
 
   /// Indica si la tasa ya fue consultada hoy (fecha local del dispositivo).
   bool get hasRateFetchedToday {
@@ -190,6 +205,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> init({bool fetchRateOnStartup = true}) async {
     _isLoading = true;
+    _allowAutoOnboarding = fetchRateOnStartup;
     notifyListeners();
 
     await _repository.init();
@@ -328,6 +344,17 @@ class AppState extends ChangeNotifier {
       updatedAt: DateTime.now(),
     );
     themePreferenceNotifier.value = preference;
+    notifyListeners();
+    await _repository.saveSettings(_settings);
+  }
+
+  /// Marca la guía inicial de bienvenida como vista (solo en este dispositivo).
+  Future<void> markOnboardingSeen() async {
+    if (_settings.hasSeenOnboarding) return;
+    _settings = _settings.copyWith(
+      hasSeenOnboarding: true,
+      updatedAt: DateTime.now(),
+    );
     notifyListeners();
     await _repository.saveSettings(_settings);
   }
@@ -523,46 +550,56 @@ class AppState extends ChangeNotifier {
     return actualDelta;
   }
 
-  /// Transfiere agua 1:1 desde Tanque 1 (Cruda) hacia Tanque 2 (Filtrada),
-  /// limitado por el agua disponible en Cruda y el espacio libre en Filtrada.
+  /// Transfiere agua desde Tanque 1 (Cruda) hacia Tanque 2 (Filtrada) aplicando
+  /// el rendimiento de filtración configurado (por defecto 50%: se pierde la mitad en rechazo).
+  ///
+  /// [liters] representa los litros filtrados deseados en Tanque 2.
+  /// Devuelve los litros efectivamente añadidos a Agua Filtrada.
   Future<double> transferRawToFiltered({
     required double liters,
     String notes = '',
   }) async {
-    final effective = TankInventoryService.clampTransferLiters(
-      requestedLiters: liters,
+    final breakdown = TankInventoryService.calculateFiltrationTransfer(
+      requestedFilteredLiters: liters,
       rawTank: _rawTank,
       filteredTank: _filteredTank,
+      yieldPercent: _settings.filtrationYieldPercent,
     );
-    if (effective <= 0) return 0.0;
+    if (!breakdown.hasTransfer) return 0.0;
 
     final now = DateTime.now();
     final updatedRaw = _rawTank.copyWith(
-      currentLiters: _rawTank.currentLiters - effective,
+      currentLiters: _rawTank.currentLiters - breakdown.rawConsumedLiters,
       updatedAt: now,
     );
     final updatedFiltered = _filteredTank.copyWith(
-      currentLiters: _filteredTank.currentLiters + effective,
+      currentLiters: _filteredTank.currentLiters + breakdown.filteredAddedLiters,
       updatedAt: now,
     );
 
     final trimmedNotes = notes.trim();
+    final yieldLabel = '${_settings.filtrationYieldPercent}%';
     final rawLog = TankLog(
       id: _uuid.v4(),
       tankId: TankId.rawWater,
       movementType: TankMovementType.filtrationTransfer,
-      deltaLiters: -effective,
+      deltaLiters: -breakdown.rawConsumedLiters,
+      wasteLiters: breakdown.rejectionWasteLiters,
       resultingLiters: updatedRaw.currentLiters,
-      notes: trimmedNotes.isEmpty ? 'Trasvase hacia Tanque 2' : trimmedNotes,
+      notes: trimmedNotes.isEmpty
+          ? 'Filtración hacia Tanque 2 (rendimiento $yieldLabel)'
+          : trimmedNotes,
       createdAt: now,
     );
     final filteredLog = TankLog(
       id: _uuid.v4(),
       tankId: TankId.filteredWater,
       movementType: TankMovementType.filtrationTransfer,
-      deltaLiters: effective,
+      deltaLiters: breakdown.filteredAddedLiters,
       resultingLiters: updatedFiltered.currentLiters,
-      notes: trimmedNotes.isEmpty ? 'Filtrado desde Tanque 1' : trimmedNotes,
+      notes: trimmedNotes.isEmpty
+          ? 'Filtrado desde Tanque 1 (rendimiento $yieldLabel)'
+          : trimmedNotes,
       createdAt: now,
     );
 
@@ -575,13 +612,13 @@ class AppState extends ChangeNotifier {
     await _reloadAll();
     notifyListeners();
     _triggerBackgroundSync();
-    return effective;
+    return breakdown.filteredAddedLiters;
   }
 
   /// Aplica un ajuste manual clasificado desde el modal interactivo de tanques.
   ///
   /// Si el operador clasifica el movimiento como `filtrationTransfer`, sincroniza
-  /// automáticamente ambos tanques 1:1 (Cruda → Filtrada).
+  /// automáticamente ambos tanques respetando el rendimiento de filtración configurado.
   Future<void> adjustTankLevel({
     required TankId tankId,
     required double targetLiters,
@@ -599,7 +636,11 @@ class AppState extends ChangeNotifier {
         return;
       }
       if (tankId == TankId.rawWater && delta < 0) {
-        await transferRawToFiltered(liters: delta.abs(), notes: notes);
+        final yieldRatio = _settings.filtrationYieldPercent.clamp(10, 100) / 100.0;
+        await transferRawToFiltered(
+          liters: delta.abs() * yieldRatio,
+          notes: notes,
+        );
         return;
       }
     }
@@ -1802,8 +1843,24 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _syncFromRealtime(String tableName) async {
+    if (tableName == 'store_members' ||
+        tableName == 'store_ownership_transfers') {
+      await refreshStoreMembers();
+      if (tableName == 'store_ownership_transfers' &&
+          _pendingOwnershipTransfer != null &&
+          _pendingOwnershipTransfer!.toUserId == _cloudSession?.userId) {
+        remoteUpdateNoticeNotifier.value =
+            'Tienes una solicitud pendiente (15 min) para asumir como Superadministrador.';
+      }
+      return;
+    }
+
     final result = await syncWithCloud(fromRealtime: true);
-    if (result.isSuccess && (result.pulledCount > 0 || tableName == 'stores' || tableName == 'tanks')) {
+    if (result.membershipRevoked) return;
+    if (result.isSuccess &&
+        (result.pulledCount > 0 ||
+            tableName == 'stores' ||
+            tableName == 'tanks')) {
       final label = switch (tableName) {
         'stores' => 'Configuración del local actualizada desde la nube.',
         'tanks' => 'Nivel de tanques actualizado desde otro dispositivo.',
@@ -1831,6 +1888,10 @@ class AppState extends ChangeNotifier {
         _realtimeService?.suppressLocalEcho();
       }
       final result = await _syncService.syncNow();
+      if (result.membershipRevoked) {
+        await _handleMembershipRevoked();
+        return result;
+      }
       _lastSyncError = result.errorMessage;
       await _reloadAll();
       if (_cloudSession != null && _realtimeService?.isConnected == true) {
@@ -1840,6 +1901,47 @@ class AppState extends ChangeNotifier {
     } finally {
       _isSyncingCloud = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _handleMembershipRevoked() async {
+    await _realtimeService?.disconnect();
+    final current = _cloudSession;
+    await _purgeLocalMediaFiles();
+    await _repository.wipeLocalStoreData(keepDevicePreferences: true);
+    if (current != null && current.isAuthenticated) {
+      await _repository.saveCloudSession(
+        current.copyWith(clearStore: true, updatedAt: DateTime.now()),
+      );
+    } else {
+      await _repository.clearCloudSession();
+    }
+    _storeMembers = const [];
+    _pendingOwnershipTransfer = null;
+    _lastSyncError = null;
+    await _reloadAll();
+    notifyListeners();
+    remoteUpdateNoticeNotifier.value =
+        'Tu acceso al local fue revocado; se limpiaron los datos locales por seguridad.';
+  }
+
+  Future<void> _purgeLocalMediaFiles() async {
+    try {
+      final docDir = await getApplicationDocumentsDirectory();
+      for (final folder in const ['custody_photos', 'pago_movil']) {
+        final dir = Directory(p.join(docDir.path, folder));
+        if (await dir.exists()) {
+          await for (final entity in dir.list()) {
+            if (entity is File) {
+              try {
+                await entity.delete();
+              } catch (_) {}
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // En entornos de prueba sin path_provider no bloquea la limpieza en repositorio.
     }
   }
 
@@ -1859,9 +1961,153 @@ class AppState extends ChangeNotifier {
     final session = _cloudSession;
     if (session == null || !session.hasActiveStore) return;
     try {
-      _storeMembers = await _cloudClient.fetchStoreMembers(session);
+      final currentRole = await _cloudClient.fetchCurrentUserRole(session);
+      if (currentRole == null) {
+        await _handleMembershipRevoked();
+        return;
+      }
+      var activeSession = session;
+      if (currentRole != session.role) {
+        activeSession = session.copyWith(
+          role: currentRole,
+          updatedAt: DateTime.now(),
+        );
+        await _repository.saveCloudSession(activeSession);
+        _cloudSession = activeSession;
+      }
+
+      _storeMembers = await _cloudClient.fetchStoreMembers(activeSession);
+      if (activeSession.isAdmin) {
+        final rawTransfer = await _cloudClient.fetchPendingOwnershipTransfer(
+          activeSession,
+        );
+        if (rawTransfer != null) {
+          final fromMember = _storeMembers
+              .where((m) => m.userId == rawTransfer.fromUserId)
+              .firstOrNull;
+          final toMember = _storeMembers
+              .where((m) => m.userId == rawTransfer.toUserId)
+              .firstOrNull;
+          _pendingOwnershipTransfer = OwnershipTransferInfo(
+            id: rawTransfer.id,
+            storeId: rawTransfer.storeId,
+            fromUserId: rawTransfer.fromUserId,
+            toUserId: rawTransfer.toUserId,
+            status: rawTransfer.status,
+            expiresAt: rawTransfer.expiresAt,
+            fromUsername: fromMember?.username,
+            toUsername: toMember?.username,
+          );
+        } else {
+          _pendingOwnershipTransfer = null;
+        }
+      } else {
+        _pendingOwnershipTransfer = null;
+      }
       notifyListeners();
     } catch (_) {}
+  }
+
+  Future<void> removeStoreMember(String targetUserId) async {
+    final session = _cloudSession;
+    if (session == null || !session.isAdmin) {
+      throw const CloudApiException('No tienes permisos para expulsar miembros.');
+    }
+    await _cloudClient.removeStoreMember(
+      session: session,
+      targetUserId: targetUserId,
+    );
+    await refreshStoreMembers();
+  }
+
+  Future<void> updateStoreMemberRole({
+    required String targetUserId,
+    required CloudRole newRole,
+  }) async {
+    final session = _cloudSession;
+    if (session == null || !session.isSuperAdmin) {
+      throw const CloudApiException(
+        'Solo el Superadministrador puede cambiar roles.',
+      );
+    }
+    await _cloudClient.updateStoreMemberRole(
+      session: session,
+      targetUserId: targetUserId,
+      newRole: newRole,
+    );
+    await refreshStoreMembers();
+  }
+
+  /// Inicia el traspaso seguro de Superadministrador (expira en 15 minutos)
+  /// validando primero la contraseña actual del dueño.
+  Future<OwnershipTransferInfo> requestOwnershipTransfer({
+    required String targetUserId,
+    required String currentPassword,
+  }) async {
+    final session = _cloudSession;
+    if (session == null || !session.isSuperAdmin) {
+      throw const CloudApiException(
+        'Solo el Superadministrador puede iniciar un traspaso de propiedad.',
+      );
+    }
+    final refreshed = await _cloudClient.verifyPasswordReauth(
+      session: session,
+      password: currentPassword,
+    );
+    await _repository.saveCloudSession(refreshed);
+    _cloudSession = refreshed;
+
+    final transfer = await _cloudClient.requestOwnershipTransfer(
+      session: refreshed,
+      targetUserId: targetUserId,
+    );
+    await refreshStoreMembers();
+    return transfer;
+  }
+
+  /// Acepta una solicitud vigente de Superadministrador validando primero la
+  /// contraseña actual del Administrador receptor.
+  Future<void> acceptOwnershipTransfer({
+    required String transferId,
+    required String currentPassword,
+  }) async {
+    final session = _cloudSession;
+    if (session == null || !session.isAdmin) {
+      throw const CloudApiException(
+        'Solo un Administrador del local puede aceptar el traspaso.',
+      );
+    }
+    final refreshed = await _cloudClient.verifyPasswordReauth(
+      session: session,
+      password: currentPassword,
+    );
+    await _repository.saveCloudSession(refreshed);
+
+    await _cloudClient.acceptOwnershipTransfer(
+      session: refreshed,
+      transferId: transferId,
+    );
+    final promoted = refreshed.copyWith(
+      role: CloudRole.superadmin,
+      updatedAt: DateTime.now(),
+    );
+    await _repository.saveCloudSession(promoted);
+    _pendingOwnershipTransfer = null;
+    await _reloadAll();
+    notifyListeners();
+    await refreshStoreMembers();
+  }
+
+  Future<void> cancelOwnershipTransfer(String transferId) async {
+    final session = _cloudSession;
+    if (session == null || !session.isAdmin) return;
+    await _cloudClient.cancelOwnershipTransfer(
+      session: session,
+      transferId: transferId,
+    );
+    _pendingOwnershipTransfer = null;
+    notifyListeners();
+    await refreshStoreMembers();
   }
 
   Future<void> setAllowOperatorDeleteDebt(bool allow) async {
@@ -1879,11 +2125,27 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signOutCloud() async {
+  /// Cierra la sesión de nube.
+  ///
+  /// Regla de seguridad: si el usuario es **Operador**, siempre se purgan los datos
+  /// locales del negocio (sin opción de conservarlos). Si es **Admin / Superadmin**,
+  /// puede elegir si limpiar este teléfono o conservar copia local.
+  Future<void> signOutCloud({bool wipeLocalData = false}) async {
     await _realtimeService?.disconnect();
+    final isOperator =
+        _cloudSession?.hasActiveStore == true &&
+        _cloudSession?.role == CloudRole.operator;
+    final mustWipe = isOperator || wipeLocalData;
+
     final url = _cloudSession?.supabaseUrl ?? SupabaseCloudClient.defaultUrl;
     final key =
         _cloudSession?.supabaseAnonKey ?? SupabaseCloudClient.defaultAnonKey;
+
+    if (mustWipe) {
+      await _purgeLocalMediaFiles();
+      await _repository.wipeLocalStoreData(keepDevicePreferences: true);
+    }
+
     await _repository.clearCloudSession();
     // Conserva URL/AnonKey para no tener que volver a pegarlas si vuelve a entrar.
     if (url.isNotEmpty && key.isNotEmpty) {
@@ -1892,6 +2154,7 @@ class AppState extends ChangeNotifier {
       );
     }
     _storeMembers = const [];
+    _pendingOwnershipTransfer = null;
     _lastSyncError = null;
     await _reloadAll();
     notifyListeners();
