@@ -3,7 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_theme.dart';
 import '../data/help_content.dart';
 
-/// Muestra el tour guiado de bienvenida de **H2O Live**.
+/// Muestra el tour guiado de bienvenida de **H2O Live** (instalación nueva
+/// o consulta manual desde Configuración).
 ///
 /// Sigue los lineamientos de UX móvil: siempre permite saltar (`Saltar`),
 /// retroceder (`Atrás`), usar botones en lugar de solo deslizamiento, y mantiene
@@ -13,6 +14,17 @@ Future<void> showOnboardingTourDialog(BuildContext context) {
     context: context,
     barrierDismissible: true,
     builder: (_) => const _OnboardingTourDialog(),
+  );
+}
+
+/// Muestra un resumen conciso de novedades cuando un usuario existente actualiza
+/// la aplicación a una versión con cambios que influyen en el uso o flujo.
+Future<void> showWhatsNewDialog(BuildContext context) {
+  if (!H2oHelpContent.hasReleaseHighlights) return Future.value();
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (_) => const _WhatsNewDialog(),
   );
 }
 
@@ -255,6 +267,164 @@ class _OnboardingTourDialogState extends State<_OnboardingTourDialog> {
                       ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WhatsNewDialog extends StatelessWidget {
+  const _WhatsNewDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = H2oColors.of(context);
+    final items = H2oHelpContent.releaseHighlights;
+    final media = MediaQuery.of(context);
+    final maxDialogHeight = (media.size.height * 0.76).clamp(320.0, 560.0);
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: tokens.border),
+      ),
+      backgroundColor: tokens.card,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 440, maxHeight: maxDialogHeight),
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: tokens.refillTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: ExcludeSemantics(
+                        child: Icon(
+                          Icons.auto_awesome_rounded,
+                          color: tokens.primary,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Novedades en ${H2oHelpContent.currentGuideVersion}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w900,
+                              color: tokens.ink,
+                            ),
+                          ),
+                          Text(
+                            'Cambios recientes en el uso de la app',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final item in items)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: tokens.inputFill,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: tokens.border),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: tokens.refillTint,
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: ExcludeSemantics(
+                                    child: Icon(
+                                      item.icon,
+                                      size: 17,
+                                      color: tokens.primary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.title,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: tokens.ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        item.description,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.4,
+                                          color: tokens.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 48,
+                  child: FilledButton(
+                    key: const Key('btn_whats_new_accept'),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Entendido'),
+                  ),
                 ),
               ],
             ),

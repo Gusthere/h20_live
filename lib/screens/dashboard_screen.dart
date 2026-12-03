@@ -11,21 +11,120 @@ import '../models/tank.dart';
 import '../services/pricing_service.dart';
 import '../services/tank_inventory_service.dart';
 import '../utils/number_formatting.dart';
+import '../widgets/coach_mark_tour.dart';
 import '../widgets/cylindrical_tank.dart';
 import '../widgets/pending_action_modals.dart';
 import 'tank_photo_measure_screen.dart';
 
 /// Pantalla principal: resumen del día, tanques cilíndricos interactivos
 /// y galería visual de botellones actualmente en custodia en el local (§2.4, §2.5).
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     super.key,
     required this.appState,
     required this.onGoToPos,
+    this.guideController,
   });
 
   final AppState appState;
   final VoidCallback onGoToPos;
+  final ScreenGuideController? guideController;
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  final GlobalKey _quickSaleKey = GlobalKey();
+  final GlobalKey _historyKey = GlobalKey();
+  final GlobalKey _rawTankGuideKey = GlobalKey();
+  final GlobalKey _filteredTankGuideKey = GlobalKey();
+  final GlobalKey _refillRawGuideKey = GlobalKey();
+  final GlobalKey _transferGuideKey = GlobalKey();
+  final GlobalKey _custodyGuideKey = GlobalKey();
+
+  AppState get appState => widget.appState;
+  VoidCallback get onGoToPos => widget.onGoToPos;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.guideController?.bind(_launchGuide);
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.guideController != widget.guideController) {
+      oldWidget.guideController?.unbind(_launchGuide);
+      widget.guideController?.bind(_launchGuide);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.guideController?.unbind(_launchGuide);
+    super.dispose();
+  }
+
+  void _launchGuide() {
+    if (!mounted) return;
+    showCoachMarkTour(
+      context,
+      sectionTitle: 'Inicio',
+      steps: [
+        CoachMarkStep(
+          targetKey: _quickSaleKey,
+          icon: Icons.point_of_sale_rounded,
+          title: 'Nueva Venta Rápida',
+          description:
+              'Te lleva directo al Mostrador para registrar una venta en menos de 5 segundos.',
+        ),
+        CoachMarkStep(
+          targetKey: _rawTankGuideKey,
+          icon: Icons.water_drop_outlined,
+          title: 'Tanque 1 · Agua Cruda',
+          description:
+              'Toca el cilindro para ajustar su nivel manualmente o medirlo con la cámara guiada.',
+        ),
+        CoachMarkStep(
+          targetKey: _filteredTankGuideKey,
+          icon: Icons.local_drink_outlined,
+          title: 'Tanque 2 · Agua Filtrada',
+          description:
+              'Se descuenta solo con cada venta (litros + merma de enjuague). Dentro verás ≈ cuántas recargas de 20 L alcanzan; si queda menos de 1, desaparece.',
+        ),
+        CoachMarkStep(
+          targetKey: _refillRawGuideKey,
+          icon: Icons.local_shipping_outlined,
+          title: 'Llenar Agua Cruda',
+          description:
+              'Registra aquí cuando llega cisterna o recarga de la calle para subir el nivel del Tanque 1.',
+        ),
+        CoachMarkStep(
+          targetKey: _transferGuideKey,
+          icon: Icons.swap_horiz_rounded,
+          title: 'Filtrar (Tanque 1 → Tanque 2)',
+          description:
+              'Pasa agua de Cruda a Filtrada aplicando automáticamente el rendimiento configurado (50% por defecto: la mitad es agua de rechazo).',
+        ),
+        CoachMarkStep(
+          targetKey: _historyKey,
+          icon: Icons.history_rounded,
+          title: 'Historial de tanques',
+          description:
+              'Consulta cada cisterna, filtración, ajuste manual, medición por foto y descuento por ventas.',
+        ),
+        CoachMarkStep(
+          targetKey: _custodyGuideKey,
+          icon: Icons.inventory_2_outlined,
+          title: 'Botellones en el local',
+          description:
+              'Muestra los envases dejados en custodia. Al entregar un botellón, su foto se elimina automáticamente para no llenar el teléfono.',
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +178,7 @@ class DashboardScreen extends StatelessWidget {
 
           // Acceso ultrarrápido al mostrador
           SizedBox(
+            key: _quickSaleKey,
             width: double.infinity,
             height: 52,
             child: FilledButton.icon(
@@ -116,6 +216,7 @@ class DashboardScreen extends StatelessWidget {
                         ),
                       ),
                       TextButton.icon(
+                        key: _historyKey,
                         onPressed: () => _showTankLogsModal(context),
                         style: TextButton.styleFrom(
                           visualDensity: VisualDensity.compact,
@@ -132,87 +233,50 @@ class DashboardScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: CylindricalTankWidget(
-                          key: const Key('tank_raw'),
-                          title: rawTank.id.title,
-                          subtitle: rawTank.id.subtitle,
-                          percent: rawTank.fillPercentRounded,
-                          lowAlertPercent: rawTank.lowAlertPercent,
-                          litersLabel:
-                              '${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L',
-                          baseWaterColor: const Color(0xFF5C8D89),
-                          enableDirectDrag: false,
-                          showStepControls: false,
-                          onTapTank: () => _showTankAdjustModal(
-                            context,
-                            tank: rawTank,
-                            waterColor: const Color(0xFF5C8D89),
+                        child: Container(
+                          key: _rawTankGuideKey,
+                          child: CylindricalTankWidget(
+                            key: const Key('tank_raw'),
+                            title: rawTank.id.title,
+                            subtitle: rawTank.id.subtitle,
+                            percent: rawTank.fillPercentRounded,
+                            lowAlertPercent: rawTank.lowAlertPercent,
+                            litersLabel:
+                                '${NumberFormatting.formatInput(rawTank.currentLiters, maxDecimals: 0)} L',
+                            baseWaterColor: const Color(0xFF5C8D89),
+                            enableDirectDrag: false,
+                            showStepControls: false,
+                            onTapTank: () => _showTankAdjustModal(
+                              context,
+                              tank: rawTank,
+                              waterColor: const Color(0xFF5C8D89),
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CylindricalTankWidget(
-                              key: const Key('tank_filtered'),
-                              title: filteredTank.id.title,
-                              subtitle: filteredTank.id.subtitle,
-                              percent: filteredTank.fillPercentRounded,
-                              lowAlertPercent: filteredTank.lowAlertPercent,
-                              litersLabel:
-                                  '${NumberFormatting.formatInput(filteredTank.currentLiters, maxDecimals: 0)} L',
-                              baseWaterColor: tokens.primary,
-                              enableDirectDrag: false,
-                              showStepControls: false,
-                              onTapTank: () => _showTankAdjustModal(
-                                context,
-                                tank: filteredTank,
-                                waterColor: tokens.primary,
-                              ),
+                        child: Container(
+                          key: _filteredTankGuideKey,
+                          child: CylindricalTankWidget(
+                            key: const Key('tank_filtered'),
+                            title: filteredTank.id.title,
+                            subtitle: filteredTank.id.subtitle,
+                            percent: filteredTank.fillPercentRounded,
+                            lowAlertPercent: filteredTank.lowAlertPercent,
+                            litersLabel:
+                                '${NumberFormatting.formatInput(filteredTank.currentLiters, maxDecimals: 0)} L',
+                            estimatedRefills20L:
+                                appState.estimatedFilteredRefills20L,
+                            baseWaterColor: tokens.primary,
+                            enableDirectDrag: false,
+                            showStepControls: false,
+                            onTapTank: () => _showTankAdjustModal(
+                              context,
+                              tank: filteredTank,
+                              waterColor: tokens.primary,
                             ),
-                            const SizedBox(height: 6),
-                            Container(
-                              key: const Key('badge_filtered_refills_estimate'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.refillTint,
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(
-                                  color: tokens.primary.withValues(alpha: 0.3),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ExcludeSemantics(
-                                    child: Icon(
-                                      Icons.local_drink_outlined,
-                                      size: 13,
-                                      color: tokens.primary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      '≈ ${appState.estimatedFilteredRefills20L} recargas 20 L',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: tokens.primary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ],
@@ -221,27 +285,36 @@ class DashboardScreen extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: OutlinedButton.icon(
-                          key: const Key('btn_refill_raw_tank'),
-                          onPressed: () => _showRawRefillModal(context),
-                          icon: const Icon(Icons.local_shipping_outlined, size: 18),
-                          label: const Text(
-                            'Llenar Cruda',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        child: Container(
+                          key: _refillRawGuideKey,
+                          child: OutlinedButton.icon(
+                            key: const Key('btn_refill_raw_tank'),
+                            onPressed: () => _showRawRefillModal(context),
+                            icon: const Icon(
+                              Icons.local_shipping_outlined,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Llenar Cruda',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: FilledButton.tonalIcon(
-                          key: const Key('btn_transfer_raw_to_filtered'),
-                          onPressed: () => _showTransferModal(context),
-                          icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                          label: const Text(
-                            'Filtrar (1→2)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        child: Container(
+                          key: _transferGuideKey,
+                          child: FilledButton.tonalIcon(
+                            key: const Key('btn_transfer_raw_to_filtered'),
+                            onPressed: () => _showTransferModal(context),
+                            icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                            label: const Text(
+                              'Filtrar (1→2)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ),
@@ -255,6 +328,7 @@ class DashboardScreen extends StatelessWidget {
 
           // Galería visual de Botellones en Custodia en el Local (§2.4)
           Row(
+            key: _custodyGuideKey,
             children: [
               const Icon(Icons.inventory_2_outlined, color: Color(0xFF01579B)),
               const SizedBox(width: 8),
